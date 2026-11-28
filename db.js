@@ -113,6 +113,14 @@ CREATE TABLE IF NOT EXISTS guest_blueprint_orders (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_terms_user ON terms_acceptances(user_id);
+/* Generic key/value store for server-side settings that must survive
+   deploys (e.g. the Stripe price id of the Voice Coach add-on, which
+   the server creates once via the Stripe API and then reuses). */
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `);
 
 /* Additive migrations: CREATE TABLE IF NOT EXISTS never adds columns
@@ -337,8 +345,9 @@ function markGuestBlueprintPaid(token) {
 }
 
 /* ---- virtual coach upgrade (entitlement + activation) ----
-   coach_upgrade is the entitlement: set by the future upgrade
-   purchase flow, or directly in the DB for admin/testing, e.g.
+   coach_upgrade is the entitlement: set by the upgrade purchase
+   flow and the Stripe webhook sync (stripe.js), or directly in
+   the DB for admin/testing, e.g.
      UPDATE profiles SET coach_upgrade = 1 WHERE user_id = <id>;
    coach_activated records the client's explicit opt-in click. */
 function getCoachFlags(userId) {
@@ -358,6 +367,18 @@ function setCoachActivated(userId) {
                 coach_activated=1, updated_at=datetime('now')`)
     .run(userId);
   return getCoachFlags(userId);
+}
+
+/* ---- app settings (key/value; survives deploys on the data disk) ---- */
+function getSetting(key) {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key);
+  return row ? row.value : null;
+}
+function setSetting(key, value) {
+  db.prepare(`INSERT INTO app_settings (key, value) VALUES (?, ?)
+              ON CONFLICT(key) DO UPDATE SET
+                value=excluded.value, updated_at=datetime('now')`)
+    .run(key, value == null ? null : String(value));
 }
 
 /* ---- full reset (profile + debts + payments; keeps account & subscription) ---- */
@@ -382,5 +403,6 @@ module.exports = {
   hasBlueprintPurchase, recordBlueprintPurchase,
   createGuestBlueprintOrder, getGuestBlueprintOrder, setGuestBlueprintSession, markGuestBlueprintPaid,
   getCoachFlags, setCoachUpgrade, setCoachActivated,
+  getSetting, setSetting,
   resetUserData,
 };
