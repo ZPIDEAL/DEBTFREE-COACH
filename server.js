@@ -15,12 +15,27 @@ const store = require('./db');
 const auth = require('./auth');
 const billing = require('./stripe');
 const P = require('./shared/payoff');
-const { coachReply, CHIPS } = require('./shared/coach');
+const { coachReply, CHIPS, companionBrief } = require('./shared/coach');
 const AI = require('./ai-coach');
 const { ACADEMY, buildPath } = require('./shared/academy');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+
+/* ============================================================
+   VIRTUAL COACH UPGRADE — PRICE CONFIG POINT.
+   The voice companion coach is an upgrade service. Its price is
+   Chris's decision and is NOT set yet. When he sets it, put the
+   amount (in cents, e.g. 500 = $5) in the COACH_UPGRADE_PRICE_CENTS
+   env var (Render dashboard) — the activation card will then show
+   the price. Until then it stays null: the card shows no price and
+   there is no buy button or checkout for the upgrade anywhere.
+   Entitlement itself lives on the profile (profiles.coach_upgrade).
+   ============================================================ */
+const COACH_UPGRADE_PRICE_CENTS = (() => {
+  const v = Number(process.env.COACH_UPGRADE_PRICE_CENTS);
+  return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+})();
 
 /* ---------- security headers ---------- */
 app.use(helmet({
@@ -90,6 +105,7 @@ app.get('/api/me', (req, res) => {
     subscription: auth.subscriptionInfo(req.user.user_id),
     onboarded: okProfile(profile),
     billingConfigured: billing.configured(),
+    coach: { ...store.getCoachFlags(req.user.user_id), priceCents: COACH_UPGRADE_PRICE_CENTS },
   });
 });
 
@@ -233,22 +249,45 @@ app.post('/api/chat', auth.requireUser, auth.requireSubscription, requireOnboard
   const debts = store.getDebts(req.user.user_id).map(d => ({
     id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min,
   }));
+  /* Logged payments power the companion's progress picture. */
+  const payments = store.getPayments(req.user.user_id);
   /* Exact payoff math stays deterministic: the rule-based coach
      answers first. Only its generic fallback routes to Claude,
      and any AI failure or missing key falls back to it too. */
-  const ruleReply = coachReply(message, { profile: req.profile, debts });
+  const ruleReply = coachReply(message, { profile: req.profile, debts, payments });
   if (!AI.isFallbackReply(ruleReply)) return res.json({ reply: ruleReply, chips: CHIPS });
   if (!AI.aiConfigured() || !AI.checkAndCount(req.user.user_id)) {
     return res.json({ reply: ruleReply, chips: CHIPS });
   }
   try {
     const plan = planFor(req.user.user_id);
-    const ai = await AI.askClaude(message, AI.planSummary(req.profile, debts, plan));
+    const ai = await AI.askClaude(message, AI.planSummary(req.profile, debts, plan, payments));
     if (!ai.ok) return res.json({ reply: ruleReply, chips: CHIPS });
     return res.json({ reply: ai.reply, chips: CHIPS, ai: true });
   } catch (_) {
     return res.json({ reply: ruleReply, chips: CHIPS });
   }
+});
+
+/* Virtual coach activation — the client's explicit opt-in click.
+   Requires the upgrade entitlement (profiles.coach_upgrade); there
+   is deliberately no checkout here until Chris sets the price (see
+   COACH_UPGRADE_PRICE_CENTS above). On activation the coach greets
+   the client by name with a personal brief from their real numbers
+   (the brief is generated and shown in-app only — the name never
+   goes to the AI provider). */
+app.post('/api/coach/activate', auth.requireUser, auth.requireSubscription, requireOnboarded, (req, res) => {
+  const flags = store.getCoachFlags(req.user.user_id);
+  if (!flags.upgrade) {
+    return res.status(403).json({ error: 'The virtual coach is part of the Virtual Coach upgrade.', needsUpgrade: true });
+  }
+  store.setCoachActivated(req.user.user_id);
+  const debts = store.getDebts(req.user.user_id).map(d => ({
+    id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min,
+  }));
+  const payments = store.getPayments(req.user.user_id);
+  const brief = companionBrief({ profile: req.profile, debts, payments });
+  res.json({ brief, coach: { ...store.getCoachFlags(req.user.user_id), priceCents: COACH_UPGRADE_PRICE_CENTS } });
 });
 
 app.get('/api/academy', auth.requireUser, auth.requireSubscription, requireOnboarded, (_req, res) => {
