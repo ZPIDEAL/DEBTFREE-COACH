@@ -105,6 +105,7 @@ function wireStatic() {
     try { localStorage.setItem('dfc-consent', 'declined'); } catch (e) {}
     $('cookie-banner').classList.add('hidden');
   };
+  wireVoiceControls();
 }
 
 /* ============================================================
@@ -794,6 +795,8 @@ function botSay(html) {
   $('chat-log').scrollTop = $('chat-log').scrollHeight;
   // Announce the reply to screen readers without duplicating visible text
   $('chat-status').textContent = d.textContent;
+  // Virtual coach voice: read the reply aloud when voice is on
+  speakText(html);
 }
 function userSay(text) {
   const d = document.createElement('div');
@@ -814,6 +817,7 @@ function renderChips() {
   document.querySelectorAll('#chat-chips .chip').forEach(b => b.onclick = () => handleUser(b.textContent));
 }
 async function bootChat() {
+  renderCoachCard();
   const booted = MODE === 'demo' ? DEMO.chatBooted : window.__chatBooted;
   if (booted) return;
   if (MODE === 'demo') DEMO.chatBooted = true; else window.__chatBooted = true;
@@ -842,6 +846,133 @@ async function handleUser(text) {
   } catch (e) {
     botSay(`Hmm, I hit a snag: ${P.esc(e.message)} — try again in a moment.`);
   }
+}
+
+/* ============================================================
+   VIRTUAL COACH — voice companion (upgrade).
+   Voice uses the browser's built-in Web Speech APIs: no vendor,
+   no per-minute cost. Feature-detected — browsers without the
+   APIs simply never see the controls and text chat is untouched.
+   Locked behind the upgrade entitlement (ME.coach.upgrade from
+   /api/me) AND the client's activation click (ME.coach.activated).
+   Voice itself defaults OFF until the client turns it on.
+   ============================================================ */
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+function coachFlags() {
+  return (MODE === 'account' && ME && ME.coach)
+    ? ME.coach
+    : { upgrade: false, activated: false, priceCents: null };
+}
+function synthSupported() { return 'speechSynthesis' in window; }
+function voiceOn() {
+  try { return localStorage.getItem('dfc-voice') === 'on'; } catch (e) { return false; }
+}
+function setVoice(on) {
+  try { localStorage.setItem('dfc-voice', on ? 'on' : 'off'); } catch (e) { /* private mode */ }
+  if (!on && synthSupported()) { try { speechSynthesis.cancel(); } catch (e) {} }
+  renderVoiceControls();
+}
+/* Speak a cleaned version of a bot reply: markup stripped,
+   whitespace collapsed, length capped so a long brief doesn't
+   read forever. */
+function speakText(html) {
+  if (!voiceOn() || !synthSupported()) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  let text = (tmp.textContent || '').replace(/\s+/g, ' ').trim();
+  if (!text) return;
+  if (text.length > 700) text = text.slice(0, 700);
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.03;
+    speechSynthesis.speak(u);
+  } catch (e) { /* voice is best-effort; text reply already shown */ }
+}
+function renderVoiceControls() {
+  const f = coachFlags();
+  const toolbar = $('chat-toolbar'), tgl = $('btn-voice'), mic = $('btn-mic');
+  const showVoice = !!(f.activated && synthSupported());
+  if (toolbar) toolbar.classList.toggle('hidden', !showVoice);
+  if (tgl) {
+    tgl.classList.toggle('hidden', !showVoice);
+    const on = voiceOn();
+    tgl.textContent = on ? '🔊 Voice on' : '🔇 Voice off';
+    tgl.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  if (mic) mic.classList.toggle('hidden', !(f.activated && SpeechRec));
+}
+/* The card at the top of the Coach tab: an Activate button for
+   upgrade clients who haven't opted in yet; an honest upgrade
+   prompt (no fake price, no dead buy button) for everyone else;
+   hidden once activated. */
+function renderCoachCard() {
+  const card = $('coach-card');
+  if (!card) return;
+  const f = coachFlags();
+  const btn = $('btn-activate-coach');
+  if (f.activated) {
+    card.classList.add('hidden');
+  } else {
+    card.classList.remove('hidden');
+    if (f.upgrade) {
+      $('coach-card-body').innerHTML =
+        'Your Virtual Coach upgrade is on. Activate it and I\'ll greet you with a personal brief built from your real numbers — then stay with you for the whole journey: your next win, each debt\'s payoff date, the roll, rough-month math, and voice so you can talk to me hands-free.';
+      btn.classList.remove('hidden');
+      btn.onclick = activateCoach;
+    } else {
+      $('coach-card-body').innerHTML =
+        'A voice companion that knows <em>your</em> numbers — your balances, your payoff order under the plan you chose, your next win — and talks you through the journey, rough months included.' +
+        (f.priceCents
+          ? `<br><br>Part of the Virtual Coach upgrade — $${(f.priceCents / 100).toFixed(2)}/mo.`
+          : '<br><br>Part of the Virtual Coach upgrade.');
+      btn.classList.add('hidden');
+    }
+  }
+  renderVoiceControls();
+}
+async function activateCoach() {
+  const btn = $('btn-activate-coach');
+  if (btn) btn.disabled = true;
+  try {
+    const { brief, coach } = await api('POST', '/api/coach/activate');
+    if (coach && ME) ME.coach = coach;
+    renderCoachCard();
+    if (brief) botSay(brief);
+  } catch (e) {
+    botSay(`Hmm, I hit a snag activating your virtual coach: ${P.esc(e.message)} — try again in a moment.`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+/* Mic: one tap, one utterance, sent as a normal chat message. */
+let recog = null, listening = false;
+function wireVoiceControls() {
+  const tgl = $('btn-voice'), mic = $('btn-mic');
+  if (tgl) tgl.onclick = () => setVoice(!voiceOn());
+  if (!mic) return;
+  mic.onclick = () => {
+    if (!SpeechRec) return;
+    if (listening && recog) { try { recog.stop(); } catch (e) {} return; }
+    recog = new SpeechRec();
+    recog.lang = 'en-US';
+    recog.interimResults = false;
+    recog.continuous = false;
+    recog.onresult = e => {
+      const r = e.results && e.results[0] && e.results[0][0];
+      const transcript = r ? String(r.transcript || '').trim() : '';
+      if (transcript) handleUser(transcript);
+    };
+    const reset = () => { listening = false; mic.textContent = '🎙️'; mic.classList.remove('listening'); };
+    recog.onend = reset;
+    recog.onerror = reset;
+    try {
+      recog.start();
+      listening = true;
+      mic.textContent = '🛑';
+      mic.classList.add('listening');
+    } catch (e) { reset(); }
+  };
 }
 
 /* ============================================================
