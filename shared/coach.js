@@ -17,12 +17,116 @@
 
   const CHIPS = [
     'What if I pay $200 extra?',
-    'Should I invest or pay debt?',
+    "What's my next win?",
     'Avalanche vs snowball?',
     'How am I doing?',
+    'Talk me through a rough month',
+    'Should I invest or pay debt?',
     'Why do I keep overspending?',
     'Motivate me 💪'
   ];
+
+  /* ---------- personal plan context (virtual coach companion) ----------
+     One computed picture of the client's real plan, shared by the
+     companion replies and the activation brief. Every figure comes
+     from simulatePayoff on the client's stored debts — nothing here
+     is estimated or invented. `payments` is the logged-payment
+     history (the server passes it; demo mode may omit it). */
+  function planContext(profile, debts, payments) {
+    const p = profile || {};
+    const all = Array.isArray(debts) ? debts : [];
+    const active = activeDebts(all);
+    const strategy = p.strategy || 'avalanche';
+    const extra = p.extra || 0;
+    const sim = simulatePayoff(active, extra, strategy);
+    const base = simulatePayoff(active, 0, strategy);
+    const order = priorityOrder(active, strategy);
+    const target = order[0] || null;
+    const eliminated = all.filter(d => !(Number(d.balance) > 0.005));
+    const pays = Array.isArray(payments) ? payments : [];
+    const paidLogged = pays.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+    const payoffMonth = d => sim.payoff[String(d.id)] || null;
+    /* Next win = the active debt projected to die soonest. */
+    let nextWin = null;
+    for (const d of active) {
+      const m = payoffMonth(d);
+      if (m && (!nextWin || m < nextWin.month)) nextWin = { debt: d, month: m };
+    }
+    /* What rolls onto the next target when the current target dies:
+       the next debt's own minimum + the plan's extra + every minimum
+       freed by debts already gone by then — the simulator's own math.
+       No card company does this roll for the client. */
+    let roll = null;
+    if (target) {
+      const tMonth = payoffMonth(target);
+      if (tMonth) {
+        const freed = active
+          .filter(d => (payoffMonth(d) || Infinity) <= tMonth)
+          .reduce((a, d) => a + d.min, 0);
+        const next = order.find(d =>
+          String(d.id) !== String(target.id) && (payoffMonth(d) || Infinity) > tMonth) || null;
+        if (next) roll = { next, amount: next.min + extra + freed, month: tMonth };
+      }
+    }
+    return {
+      strategy, extra, active, order, target, sim, base,
+      total: totalDebt(all), totalActive: totalDebt(active),
+      eliminated, paymentsCount: pays.length, paidLogged,
+      nextWin, roll, payoffMonth,
+      savedVsMinimums: (!sim.stalled && !base.stalled)
+        ? Math.max(0, base.interest - sim.interest) : null,
+    };
+  }
+
+  /* One month at minimums only, then the plan resumes — mirrors the
+     payoff engine's loop for that first month, then defers to it. */
+  function simulateRoughMonth(debts, extra, strategy) {
+    const ds = activeDebts(debts).map(d => ({ ...d }));
+    let interest = 0;
+    ds.forEach(d => { const i = d.balance * d.apr / 100 / 12; d.balance += i; interest += i; });
+    ds.forEach(d => {
+      if (d.balance > 0.005) { d.balance -= Math.min(d.min, d.balance); if (d.balance < 0.005) d.balance = 0; }
+    });
+    const rest = simulatePayoff(ds, extra, strategy);
+    return { months: rest.stalled ? Infinity : rest.months + 1, interest: interest + rest.interest, stalled: rest.stalled };
+  }
+
+  /* The activation greeting: a personal status brief built entirely
+     from the client's real numbers. Used by POST /api/coach/activate
+     (server) — the client's name appears only here, inside their own
+     app session; it is never sent to the AI provider. */
+  function companionBrief(ctx) {
+    const p = (ctx && ctx.profile) || {};
+    const name = esc(p.name || 'friend');
+    const c = planContext(p, ctx && ctx.debts, ctx && ctx.payments);
+    if (!c.active.length) {
+      return c.eliminated.length
+        ? `Hey ${name} — your virtual coach is on. 🎙️<br><br>And here's the best part: <strong>you have no active debts left.</strong> Every balance on your list is at zero. From here I can help you point that freed-up money at investing — ask me about index funds or your Roth whenever you're ready.`
+        : `Hey ${name} — your virtual coach is on. 🎙️<br><br>Add your first debt on the Plan tab and I'll build your personal brief from your real numbers — payoff order, dates, and your next win.`;
+    }
+    const lines = [
+      `Hey ${name} — your virtual coach is on. 🎙️ Here's where you stand:`,
+      '',
+      `💳 Still to go: <strong>${money(c.totalActive)}</strong> across ${c.active.length} debt${c.active.length === 1 ? '' : 's'} (${c.strategy} order)`,
+    ];
+    if (c.target) {
+      const tm = c.payoffMonth(c.target);
+      lines.push(`🎯 Current target: <strong>${esc(c.target.name)}</strong> — ${money(c.target.balance)} at ${c.target.apr}% APR${tm ? `, gone <strong>${monthName(tm)}</strong>` : ''}`);
+    }
+    if (c.nextWin && (!c.target || String(c.nextWin.debt.id) !== String(c.target.id))) {
+      lines.push(`🏆 Next win: <strong>${esc(c.nextWin.debt.name)}</strong> dies <strong>${monthName(c.nextWin.month)}</strong> — that's your next celebration`);
+    }
+    if (!c.sim.stalled) {
+      lines.push(`📅 Debt-free: <strong>${monthName(c.sim.months)}</strong> — ${c.sim.months} month${c.sim.months === 1 ? '' : 's'} to go`);
+      if (c.savedVsMinimums !== null) lines.push(`💸 Your plan saves <strong>${money(c.savedVsMinimums)}</strong> in interest vs. paying minimums only`);
+    } else {
+      lines.push(`📅 Honest note: at the current payment level the math doesn't close yet — the minimums don't cover the interest. Ask me "what if I pay $X extra?" and we'll find the number that gives you a real date.`);
+    }
+    if (c.eliminated.length) lines.push(`✅ Already eliminated: <strong>${c.eliminated.map(d => esc(d.name)).join(', ')}</strong>`);
+    if (c.paidLogged > 0) lines.push(`🧾 You've logged <strong>${money(c.paidLogged)}</strong> in payments so far — that's real ground covered`);
+    lines.push('', `Ask me "What's my next win?", "When does this card die?", or tap the mic and talk to me. I'm with you the whole way.`);
+    return lines.join('<br>');
+  }
 
   function coachReply(input, ctx) {
     const t = String(input || '').toLowerCase();
@@ -33,6 +137,8 @@
     const hiApr = debts.length ? Math.max(...debts.map(d => d.apr)) : 0;
     const order = priorityOrder(activeDebts(debts), p.strategy || 'avalanche');
     const target = order[0];
+    /* Personal plan picture for the companion replies below. */
+    const pc = planContext(p, debts, ctx.payments);
 
     const has = (...ws) => ws.some(w => t.includes(w));
     const numMatch = t.match(/\$?\s*(\d[\d,]*)\s*(extra|more|additional|a month)/) || t.match(/what if.*?\$?\s*(\d[\d,]*)/);
@@ -86,6 +192,42 @@
     if (has('minimum', 'min payment', 'only the min')) return `Minimum payments are designed to keep you in debt, ${name} — on a high-APR card they can be 90%+ interest. Your minimums total about <strong>${money(totalMins(debts))}/mo</strong>. Every dollar above that attacks principal directly. Try the what-if slider on your Plan tab and watch the interest melt. 📉`;
     /* autopay / automatic payments */
     if (has('autopay', 'auto-pay', 'auto pay', 'automatic', 'automate')) return `Yes — automate it, ${name}. ⚙️ Set <strong>automatic payments for at least the minimum on every debt</strong>, timed a day or two after payday. Why it matters:<br><br>1️⃣ You never miss a due date — no $30 late fees, no penalty APR hikes<br>2️⃣ On-time payments protect your payment history (the biggest slice of a credit score)<br>3️⃣ Your plan keeps working in your busiest, most distracted months<br><br>Two guardrails: keep a small <strong>buffer in checking</strong> so autopay never overdrafts, and check the first automated statement to confirm it actually ran. Want to go further? Automate your extra payment to <strong>${target ? esc(target.name) : 'your top target'}</strong> too — then the whole plan runs itself. Set it up and claim your ⚙️ Autopilot badge on the Plan tab!<br><br>Not comfortable with autopay? Grab <strong>calendar reminders</strong> from the Plan tab instead — monthly alerts 3 days and 1 day before each payment, ready for Google, Apple, or Outlook calendars.`;
+    /* ---- virtual coach companion: personal plan questions ---- */
+    /* next win */
+    if (has('next win', 'first to go', 'dies first', 'paid off first', 'first payoff', 'next milestone', 'next debt gone')) {
+      if (!pc.active.length) return `Nothing left to win, ${name} — every debt is at zero. 🎉`;
+      if (pc.nextWin) return `Your next win is <strong>${esc(pc.nextWin.debt.name)}</strong> 🏆 — ${money(pc.nextWin.debt.balance)} at ${pc.nextWin.debt.apr}% APR, projected to hit zero in <strong>${monthName(pc.nextWin.month)}</strong> (${pc.nextWin.month} month${pc.nextWin.month === 1 ? '' : 's'} from now). Circle that month, ${name} — that's your next celebration.`;
+      return `Your plan needs a fix before I can call the next win, ${name} — at the current payment level the balances never reach zero. Ask me a what-if with an extra amount and we'll put a date on it.`;
+    }
+    /* when does a specific debt die? (named in the message, or "this card" = current target) */
+    const namedDebt = pc.active.find(d => d.name && String(d.name).length >= 3 && t.includes(String(d.name).toLowerCase()));
+    const askedDebt = namedDebt || (has('this card', 'this debt', 'my card', 'my target', 'that card', 'that debt') ? pc.target : null);
+    if (askedDebt && has('when', 'die', 'dies', 'gone', 'paid off', 'pay off', 'zero', 'done', 'kill')) {
+      const m = pc.payoffMonth(askedDebt);
+      if (m) return `<strong>${esc(askedDebt.name)}</strong> (${money(askedDebt.balance)} at ${askedDebt.apr}% APR) is projected to hit zero in <strong>${monthName(m)}</strong> — month ${m} of your ${pc.strategy} plan.${pc.target && String(askedDebt.id) === String(pc.target.id) && pc.roll ? ` And when it dies, <strong>${money(pc.roll.amount)}/mo</strong> rolls onto <strong>${esc(pc.roll.next.name)}</strong> — ask me "what happens when it dies?" for that part.` : ''}`;
+      return `On the current plan, <strong>${esc(askedDebt.name)}</strong> never reaches zero, ${name} — the payment level is too low for the math to close. A what-if with more extra will show you the version where it dies.`;
+    }
+    /* what happens when the target dies — the roll */
+    if (has('roll it', 'roll the', 'rolling', 'rolls to', 'roll onto', 'what happens when', 'what happens after', 'frees up', 'free up', 'goes to the next', 'move it to the next')) {
+      if (!pc.target) return `No active debts, ${name} — there's nothing left to roll. 🎉`;
+      const tm = pc.payoffMonth(pc.target);
+      if (!tm) return `First we need the math to close, ${name} — right now your target <strong>${esc(pc.target.name)}</strong> never reaches zero at this payment level, so there's no roll to plan yet. A what-if with an extra amount is the fix.`;
+      if (!pc.roll) return `When <strong>${esc(pc.target.name)}</strong> dies in <strong>${monthName(tm)}</strong>, that's the finish line, ${name} — it's your last active debt. Its ${money(pc.target.min)} minimum plus your ${money(pc.extra)} extra becomes money you keep (or invest) every month from then on. 🎉`;
+      return `Here's where the plan accelerates, ${name}. 🚀 When <strong>${esc(pc.target.name)}</strong> dies in <strong>${monthName(pc.roll.month)}</strong>, its ${money(pc.target.min)} minimum doesn't disappear — it joins the attack. From that month, <strong>${esc(pc.roll.next.name)}</strong> gets hit with <strong>${money(pc.roll.amount)}/mo</strong> (its own ${money(pc.roll.next.min)} minimum + your ${money(pc.extra)} extra + every freed minimum). That's why each debt you kill makes the next one die faster.<br><br>The one catch: <strong>no card company does the roll for you.</strong> When a balance hits zero, you move that payment onto the next debt yourself, that same week.`;
+    }
+    /* rough month: one month at minimums only, then the plan resumes */
+    if (has('rough month', 'tight month', 'bad month', 'hard month', 'tough month', 'minimums only', 'minimums-only', 'skip the extra', 'skip extra', "can't pay extra", 'cant pay extra', "can't do extra", 'one month off', 'skip a month')) {
+      if (!pc.active.length) return `No debts, no rough-month math, ${name} — you're clear. 🎉`;
+      if (pc.sim.stalled) return `Real talk, ${name}: your plan is already at the edge — the minimums alone don't cover the interest, so there's no extra payment to pause. A rough month for you means protecting the minimums themselves: pay every one on time, and if that's at risk, call the creditor <em>before</em> the due date and ask about a hardship program. Then let's find any extra amount to give this plan a real date.`;
+      if (pc.extra <= 0) return `You're already running at minimums only, ${name} — so a rough month doesn't change your plan; there's no extra payment to pause. Your debt-free date stays <strong>${monthName(pc.sim.months)}</strong>. The lever for you is finding any extra at all — even $25 moves the date.`;
+      const rough = simulateRoughMonth(debts, pc.extra, pc.strategy);
+      if (!isFinite(rough.months)) return `I ran your numbers, ${name}, and one minimums-only month actually breaks the plan's math — the balances wouldn't recover. That tells us your extra payment is load-bearing. Protect it if you possibly can; if a month is truly impossible, pay every minimum on time and let's rebuild the plan together the month after.`;
+      const delta = rough.months - pc.sim.months;
+      const extraInterest = Math.max(0, Math.round(rough.interest - pc.sim.interest));
+      return delta > 0
+        ? `Deep breath, ${name} — here's the real math on one rough month. 💛<br><br>If you pay <strong>minimums only for one month</strong> (pause the ${money(pc.extra)} extra, then restart it):<br>📅 Debt-free moves from <strong>${monthName(pc.sim.months)}</strong> to <strong>${monthName(rough.months)}</strong> — about ${delta} month${delta === 1 ? '' : 's'} later<br>💸 Extra interest cost: about <strong>${money(extraInterest)}</strong><br><br>That's it. Not a disaster, not a derailment — a small, known price. Pay every minimum on time (that part is non-negotiable — it protects you from late fees and penalty APRs), pause the extra without guilt, and restart it next month. A rough month is a detour, not the end of the road.`
+        : `Good news, ${name} 💛 — I ran it: one month at minimums only (pausing your ${money(pc.extra)} extra, then restarting it) <strong>doesn't even move your debt-free date</strong>. It stays <strong>${monthName(pc.sim.months)}</strong>, and the extra interest is only about ${money(extraInterest)}. Pay every minimum on time, take the month you need, and restart the extra next month. Your plan can absorb this.`;
+    }
     /* avalanche vs snowball */
     if (has('avalanche', 'snowball', 'which first', 'which debt', 'what order', 'strategy')) {
       const a = simulatePayoff(activeDebts(debts), p.extra, 'avalanche'), s = simulatePayoff(activeDebts(debts), p.extra, 'snowball');
@@ -127,8 +269,9 @@
     }
     /* progress */
     if (has('how am i', 'progress', 'status', 'am i doing')) {
+      const progressLines = `${pc.eliminated.length ? `<br>✅ Debts eliminated so far: <strong>${pc.eliminated.length}</strong> (${pc.eliminated.map(d => esc(d.name)).join(', ')})` : ''}${pc.paidLogged > 0 ? `<br>🧾 Payments you've logged: <strong>${money(pc.paidLogged)}</strong>` : ''}${pc.nextWin ? `<br>🏆 Next win: <strong>${esc(pc.nextWin.debt.name)}</strong> — gone ${monthName(pc.nextWin.month)}` : ''}`;
       return isFinite(plan.months)
-        ? `You're on track, ${name}! 💪<br>💳 Remaining: <strong>${money(total)}</strong><br>📅 Debt-free: <strong>${monthName(plan.months)}</strong> (${plan.months} months)<br>💸 Total interest ahead: <strong>${money(plan.interest)}</strong><br><br>${target ? `Next target: <strong>${esc(target.name)}</strong> (${money(target.balance)} at ${target.apr}% APR).` : 'Every debt is cleared!'}`
+        ? `You're on track, ${name}! 💪<br>💳 Remaining: <strong>${money(total)}</strong><br>📅 Debt-free: <strong>${monthName(plan.months)}</strong> (${plan.months} months)<br>💸 Total interest ahead: <strong>${money(plan.interest)}</strong>${progressLines}<br><br>${target ? `Current target: <strong>${esc(target.name)}</strong> (${money(target.balance)} at ${target.apr}% APR).` : 'Every debt is cleared!'}`
         : `Right now your minimums don't cover the monthly interest, ${name} — the balance would grow. Let's fix the math: can you find any extra monthly amount, or should we talk about calling creditors for hardship rates?`;
     }
     /* debt-free date */
@@ -147,10 +290,10 @@
       return `Hey ${name}! 👋 Ask me things like:<br>• "What if I pay $300 extra?"<br>• "Should I invest or pay debt?"<br>• "How am I doing?"<br>• "I got a $1,000 bonus — where should it go?"`;
     if (has('thank')) return `Anytime, ${name}! That's what I'm here for. 💪`;
     if (has('help', 'what can you'))
-      return `I can:<br>📊 Run <strong>what-if scenarios</strong> ("what if I pay $300 extra?")<br>💰 Tell you where a <strong>windfall</strong> hits hardest<br>⚖️ Explain <strong>avalanche vs snowball</strong> on your numbers<br>📈 Teach <strong>investing basics</strong> matched to your situation<br>💛 Talk you through a <strong>rough month</strong><br>📝 Log payments from the Plan tab<br><br>Try one!`;
+      return `I can:<br>📊 Run <strong>what-if scenarios</strong> ("what if I pay $300 extra?")<br>🏆 Call your <strong>next win</strong> and each debt's payoff date from your plan<br>💰 Tell you where a <strong>windfall</strong> hits hardest<br>⚖️ Explain <strong>avalanche vs snowball</strong> on your numbers<br>📈 Teach <strong>investing basics</strong> matched to your situation<br>💛 Talk you through a <strong>rough month</strong> — with the real cost in dates and dollars<br>📝 Log payments from the Plan tab<br><br>Try one!`;
     /* fallback */
     return `Hmm, I'm a debt + investing-education coach, ${name} — money questions are my whole thing, but I didn't quite catch that one. 🤔<br><br>Try: "What if I pay $250 extra?", "Should I invest or pay debt?", or tap a suggestion below.`;
   }
 
-  return { CHIPS, coachReply };
+  return { CHIPS, coachReply, planContext, companionBrief };
 }));
