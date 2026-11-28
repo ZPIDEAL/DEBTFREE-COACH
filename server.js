@@ -99,12 +99,46 @@ app.get('/api/me', (req, res) => {
   if (!req.user) return res.json({ user: null });
   const profile = store.getProfile(req.user.user_id);
   res.json({
-    user: { id: req.user.user_id, email: req.user.email },
+    user: { id: req.user.user_id, email: req.user.email, testAccount: store.isTestUser(req.user.user_id) },
     subscription: auth.subscriptionInfo(req.user.user_id),
     onboarded: okProfile(profile),
     billingConfigured: billing.configured(),
     coach: { ...store.getCoachFlags(req.user.user_id), priceCents: COACH_UPGRADE_PRICE_CENTS },
   });
+});
+
+/* ============================================================
+   TEST ACCESS — the owner's no-cost full-system walkthrough.
+   GET /test-access/<token>: every visit creates a FRESH test
+   account (users.is_test = 1; local-only active subscription, no
+   Stripe objects; Voice Coach upgrade unlocked), logs it in with
+   the normal session cookie, and lands on onboarding so the whole
+   client journey can be re-run from a clean start at any time.
+   The token is a long random secret stored in app_settings (the
+   TEST_ACCESS_TOKEN env var overrides it; db.js seeds a random
+   one on first boot). Wrong or absent token -> 404, and setting
+   the stored token to '' disables the link. Billing actions on
+   test accounts are blocked in stripe.js. The global apiLimiter
+   above applies to this route like every other.
+   ============================================================ */
+app.get(['/test-access', '/test-access/'], (_req, res) => res.status(404).send('Not found'));
+app.get('/test-access/:token', (req, res) => {
+  const expected = store.getTestAccessToken();
+  const given = Buffer.from(String(req.params.token || ''));
+  const want = Buffer.from(expected || '');
+  if (!expected || given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+    return res.status(404).send('Not found');
+  }
+  try {
+    const user = store.createTestAccount();
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    store.createSession(user.id, sessionToken);
+    auth.setSessionCookie(res, sessionToken);
+    res.redirect(302, '/');
+  } catch (e) {
+    console.error('Test-access account creation failed:', e.message);
+    res.status(500).send('Could not create a test account. Please try again.');
+  }
 });
 
 /* ============================================================
