@@ -46,13 +46,13 @@
     const pays = Array.isArray(payments) ? payments : [];
     const paidLogged = pays.reduce((a, x) => a + (Number(x.amount) || 0), 0);
     const payoffMonth = d => sim.payoff[String(d.id)] || null;
-    /* Next win = the active debt projected to die soonest. */
+    /* Next win = the active debt projected to be paid off soonest. */
     let nextWin = null;
     for (const d of active) {
       const m = payoffMonth(d);
       if (m && (!nextWin || m < nextWin.month)) nextWin = { debt: d, month: m };
     }
-    /* What rolls onto the next target when the current target dies:
+    /* What rolls onto the next target when the current target is paid off:
        the next debt's own minimum + the plan's extra + every minimum
        freed by debts already gone by then — the simulator's own math.
        No card company does this roll for the client. */
@@ -114,7 +114,7 @@
       lines.push(`🎯 Current target: <strong>${esc(c.target.name)}</strong> — ${money(c.target.balance)} at ${c.target.apr}% APR${tm ? `, gone <strong>${monthName(tm)}</strong>` : ''}`);
     }
     if (c.nextWin && (!c.target || String(c.nextWin.debt.id) !== String(c.target.id))) {
-      lines.push(`🏆 Next win: <strong>${esc(c.nextWin.debt.name)}</strong> dies <strong>${monthName(c.nextWin.month)}</strong> — that's your next celebration`);
+      lines.push(`🏆 Next win: <strong>${esc(c.nextWin.debt.name)}</strong> — paid off <strong>${monthName(c.nextWin.month)}</strong>. That's your next celebration`);
     }
     if (!c.sim.stalled) {
       lines.push(`📅 Debt-free: <strong>${monthName(c.sim.months)}</strong> — ${c.sim.months} month${c.sim.months === 1 ? '' : 's'} to go`);
@@ -124,7 +124,7 @@
     }
     if (c.eliminated.length) lines.push(`✅ Already eliminated: <strong>${c.eliminated.map(d => esc(d.name)).join(', ')}</strong>`);
     if (c.paidLogged > 0) lines.push(`🧾 You've logged <strong>${money(c.paidLogged)}</strong> in payments so far — that's real ground covered`);
-    lines.push('', `Ask me "What's my next win?", "When does this card die?", or tap the mic and talk to me. I'm with you the whole way.`);
+    lines.push('', `Ask me "What's my next win?", "When will this card be paid off?", or tap the mic and talk to me. I'm with you the whole way.`);
     return lines.join('<br>');
   }
 
@@ -194,26 +194,26 @@
     if (has('autopay', 'auto-pay', 'auto pay', 'automatic', 'automate')) return `Yes — automate it, ${name}. ⚙️ Set <strong>automatic payments for at least the minimum on every debt</strong>, timed a day or two after payday. Why it matters:<br><br>1️⃣ You never miss a due date — no $30 late fees, no penalty APR hikes<br>2️⃣ On-time payments protect your payment history (the biggest slice of a credit score)<br>3️⃣ Your plan keeps working in your busiest, most distracted months<br><br>Two guardrails: keep a small <strong>buffer in checking</strong> so autopay never overdrafts, and check the first automated statement to confirm it actually ran. Want to go further? Automate your extra payment to <strong>${target ? esc(target.name) : 'your top target'}</strong> too — then the whole plan runs itself. Set it up and claim your ⚙️ Autopilot badge on the Plan tab!<br><br>Not comfortable with autopay? Grab <strong>calendar reminders</strong> from the Plan tab instead — monthly alerts 3 days and 1 day before each payment, ready for Google, Apple, or Outlook calendars.`;
     /* ---- virtual coach companion: personal plan questions ---- */
     /* next win */
-    if (has('next win', 'first to go', 'dies first', 'paid off first', 'first payoff', 'next milestone', 'next debt gone')) {
+    if (has('next win', 'first to go', 'paid off first', 'paid off next', 'first payoff', 'next payoff', "what's my next payoff", 'which debt gets paid off next', 'next milestone', 'next debt gone')) {
       if (!pc.active.length) return `Nothing left to win, ${name} — every debt is at zero. 🎉`;
       if (pc.nextWin) return `Your next win is <strong>${esc(pc.nextWin.debt.name)}</strong> 🏆 — ${money(pc.nextWin.debt.balance)} at ${pc.nextWin.debt.apr}% APR, projected to hit zero in <strong>${monthName(pc.nextWin.month)}</strong> (${pc.nextWin.month} month${pc.nextWin.month === 1 ? '' : 's'} from now). Circle that month, ${name} — that's your next celebration.`;
       return `Your plan needs a fix before I can call the next win, ${name} — at the current payment level the balances never reach zero. Ask me a what-if with an extra amount and we'll put a date on it.`;
     }
-    /* when does a specific debt die? (named in the message, or "this card" = current target) */
+    /* when is a specific debt paid off? (named in the message, or "this card" = current target) */
     const namedDebt = pc.active.find(d => d.name && String(d.name).length >= 3 && t.includes(String(d.name).toLowerCase()));
     const askedDebt = namedDebt || (has('this card', 'this debt', 'my card', 'my target', 'that card', 'that debt') ? pc.target : null);
-    if (askedDebt && has('when', 'die', 'dies', 'gone', 'paid off', 'pay off', 'zero', 'done', 'kill')) {
+    if (askedDebt && has('when', 'gone', 'paid off', 'pay off', 'be paid', 'payoff', 'zero', 'done', 'done with', 'finish paying', 'finished paying', 'finish')) {
       const m = pc.payoffMonth(askedDebt);
-      if (m) return `<strong>${esc(askedDebt.name)}</strong> (${money(askedDebt.balance)} at ${askedDebt.apr}% APR) is projected to hit zero in <strong>${monthName(m)}</strong> — month ${m} of your ${pc.strategy} plan.${pc.target && String(askedDebt.id) === String(pc.target.id) && pc.roll ? ` And when it dies, <strong>${money(pc.roll.amount)}/mo</strong> rolls onto <strong>${esc(pc.roll.next.name)}</strong> — ask me "what happens when it dies?" for that part.` : ''}`;
-      return `On the current plan, <strong>${esc(askedDebt.name)}</strong> never reaches zero, ${name} — the payment level is too low for the math to close. A what-if with more extra will show you the version where it dies.`;
+      if (m) return `<strong>${esc(askedDebt.name)}</strong> (${money(askedDebt.balance)} at ${askedDebt.apr}% APR) is projected to hit zero in <strong>${monthName(m)}</strong> — month ${m} of your ${pc.strategy} plan.${pc.target && String(askedDebt.id) === String(pc.target.id) && pc.roll ? ` And when it's paid off, <strong>${money(pc.roll.amount)}/mo</strong> rolls onto <strong>${esc(pc.roll.next.name)}</strong> — ask me "what happens when it's paid off?" for that part.` : ''}`;
+      return `On the current plan, <strong>${esc(askedDebt.name)}</strong> never reaches zero, ${name} — the payment level is too low for the math to close. A what-if with more extra will show you the version where it gets paid off.`;
     }
-    /* what happens when the target dies — the roll */
+    /* what happens when the target is paid off — the roll */
     if (has('roll it', 'roll the', 'rolling', 'rolls to', 'roll onto', 'what happens when', 'what happens after', 'frees up', 'free up', 'goes to the next', 'move it to the next')) {
       if (!pc.target) return `No active debts, ${name} — there's nothing left to roll. 🎉`;
       const tm = pc.payoffMonth(pc.target);
       if (!tm) return `First we need the math to close, ${name} — right now your target <strong>${esc(pc.target.name)}</strong> never reaches zero at this payment level, so there's no roll to plan yet. A what-if with an extra amount is the fix.`;
-      if (!pc.roll) return `When <strong>${esc(pc.target.name)}</strong> dies in <strong>${monthName(tm)}</strong>, that's the finish line, ${name} — it's your last active debt. Its ${money(pc.target.min)} minimum plus your ${money(pc.extra)} extra becomes money you keep (or invest) every month from then on. 🎉`;
-      return `Here's where the plan accelerates, ${name}. 🚀 When <strong>${esc(pc.target.name)}</strong> dies in <strong>${monthName(pc.roll.month)}</strong>, its ${money(pc.target.min)} minimum doesn't disappear — it joins the attack. From that month, <strong>${esc(pc.roll.next.name)}</strong> gets hit with <strong>${money(pc.roll.amount)}/mo</strong> (its own ${money(pc.roll.next.min)} minimum + your ${money(pc.extra)} extra + every freed minimum). That's why each debt you kill makes the next one die faster.<br><br>The one catch: <strong>no card company does the roll for you.</strong> When a balance hits zero, you move that payment onto the next debt yourself, that same week.`;
+      if (!pc.roll) return `When <strong>${esc(pc.target.name)}</strong> is paid off in <strong>${monthName(tm)}</strong>, that's the finish line, ${name} — it's your last active debt. Its ${money(pc.target.min)} minimum plus your ${money(pc.extra)} extra becomes money you keep (or invest) every month from then on. 🎉`;
+      return `Here's where the plan accelerates, ${name}. 🚀 When <strong>${esc(pc.target.name)}</strong> is paid off in <strong>${monthName(pc.roll.month)}</strong>, its ${money(pc.target.min)} minimum doesn't disappear — it moves to the next debt. From that month, <strong>${esc(pc.roll.next.name)}</strong> gets <strong>${money(pc.roll.amount)}/mo</strong> (its own ${money(pc.roll.next.min)} minimum + your ${money(pc.extra)} extra + every freed minimum). That's why every debt you pay off makes the next one go faster.<br><br>The one catch: <strong>no card company does the roll for you.</strong> When a card is paid off, its payment doesn't move on its own — you move that payment onto the next debt yourself, that same week.`;
     }
     /* rough month: one month at minimums only, then the plan resumes */
     if (has('rough month', 'tight month', 'bad month', 'hard month', 'tough month', 'minimums only', 'minimums-only', 'skip the extra', 'skip extra', "can't pay extra", 'cant pay extra', "can't do extra", 'one month off', 'skip a month')) {
@@ -253,7 +253,7 @@
     }
     /* BNPL stacking */
     if (has('afterpay', 'klarna', 'affirm', 'bnpl', 'pay in 4', 'buy now pay later', 'split it into payments')) {
-      return `Buy-now-pay-later feels like free money because each plan is "only" $35 — but six plans at once is a $210 invisible bill with four different due dates, ${name}. That's the stacking trap.<br><br>Do this today:<br>1️⃣ List every active split-payment plan with its remaining payments<br>2️⃣ Add the total — that's a real debt; add it to your list in the app so your plan sees it<br>3️⃣ New rule: <strong>no new split payments until the existing ones are dead</strong><br><br>BNPL isn't evil — it's just debt wearing a friendly costume. Once it's all in one place, your payoff order handles it like everything else. How many active plans do you have right now?`;
+      return `Buy-now-pay-later feels like free money because each plan is "only" $35 — but six plans at once is a $210 invisible bill with four different due dates, ${name}. That's the stacking trap.<br><br>Do this today:<br>1️⃣ List every active split-payment plan with its remaining payments<br>2️⃣ Add the total — that's a real debt; add it to your list in the app so your plan sees it<br>3️⃣ New rule: <strong>no new split payments until the existing ones are paid off</strong><br><br>BNPL isn't evil — it's just debt wearing a friendly costume. Once it's all in one place, your payoff order handles it like everything else. How many active plans do you have right now?`;
     }
     /* social pressure spending */
     if (has('fomo', 'peer pressure', 'keeping up with', 'brunch', 'everyone else is', 'they all have', "can't afford the trip", 'girls trip', 'bachelor')) {
