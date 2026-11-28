@@ -34,3 +34,5 @@ services:
         sync: false # set in the Render dashboard; Chris's Anthropic account requires the anthropic-workspace-id header (verified live Nov 15, 2026)
       - key: COACH_UPGRADE_PRICE_CENTS
         sync: false # Virtual Coach upgrade price in cents. Price set Nov 28, 2026: $5/mo add-on ($14.99/mo total). NO dashboard step needed — the code defaults to 500 when this is unset; set it here only to override the price. The matching Stripe price is created once by the server and reused (id stored in the DB)
+      - key: TEST_ACCESS_TOKEN
+        sync: false # Optional override for the /test-access/<token> owner walkthrough link. NO dashboard step needed — when unset, the server seeds a random token into the DB (app_settings.test_access_token) on first boot; read it from a DB backup. Set here only to choose your own token; set the stored DB value to '' to disable the link
