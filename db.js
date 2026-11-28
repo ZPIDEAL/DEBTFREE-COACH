@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   extra REAL NOT NULL DEFAULT 0,
   strategy TEXT NOT NULL DEFAULT 'avalanche',
   onboarded INTEGER NOT NULL DEFAULT 0,
+  coach_upgrade INTEGER NOT NULL DEFAULT 0,
+  coach_activated INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS debts (
@@ -112,6 +114,14 @@ CREATE TABLE IF NOT EXISTS guest_blueprint_orders (
 );
 CREATE INDEX IF NOT EXISTS idx_terms_user ON terms_acceptances(user_id);
 `);
+
+/* Additive migrations: CREATE TABLE IF NOT EXISTS never adds columns
+   to a database that already exists, so check and ALTER explicitly.
+   Virtual Coach upgrade flags (Nov 28, 2026). */
+for (const col of ['coach_upgrade', 'coach_activated']) {
+  const has = db.prepare('PRAGMA table_info(profiles)').all().some(r => r.name === col);
+  if (!has) db.exec(`ALTER TABLE profiles ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+}
 
 /* Prune expired sessions opportunistically (cheap, runs on boot + hourly). */
 function pruneSessions() {
@@ -326,6 +336,30 @@ function markGuestBlueprintPaid(token) {
   db.prepare('UPDATE guest_blueprint_orders SET paid = 1 WHERE token = ?').run(token);
 }
 
+/* ---- virtual coach upgrade (entitlement + activation) ----
+   coach_upgrade is the entitlement: set by the future upgrade
+   purchase flow, or directly in the DB for admin/testing, e.g.
+     UPDATE profiles SET coach_upgrade = 1 WHERE user_id = <id>;
+   coach_activated records the client's explicit opt-in click. */
+function getCoachFlags(userId) {
+  const p = getProfile(userId);
+  return { upgrade: !!(p && p.coach_upgrade), activated: !!(p && p.coach_activated) };
+}
+function setCoachUpgrade(userId, on) {
+  db.prepare(`INSERT INTO profiles (user_id, coach_upgrade) VALUES (?, ?)
+              ON CONFLICT(user_id) DO UPDATE SET
+                coach_upgrade=excluded.coach_upgrade, updated_at=datetime('now')`)
+    .run(userId, on ? 1 : 0);
+  return getCoachFlags(userId);
+}
+function setCoachActivated(userId) {
+  db.prepare(`INSERT INTO profiles (user_id, coach_activated) VALUES (?, 1)
+              ON CONFLICT(user_id) DO UPDATE SET
+                coach_activated=1, updated_at=datetime('now')`)
+    .run(userId);
+  return getCoachFlags(userId);
+}
+
 /* ---- full reset (profile + debts + payments; keeps account & subscription) ---- */
 function resetUserData(userId) {
   const tx = db.transaction(uid => {
@@ -347,5 +381,6 @@ module.exports = {
   getSaveOffer, markDownsellUsed, recordCancelReason, markOtoOffered,
   hasBlueprintPurchase, recordBlueprintPurchase,
   createGuestBlueprintOrder, getGuestBlueprintOrder, setGuestBlueprintSession, markGuestBlueprintPaid,
+  getCoachFlags, setCoachUpgrade, setCoachActivated,
   resetUserData,
 };
