@@ -904,7 +904,7 @@ function renderVoiceControls() {
 }
 /* The card at the top of the Coach tab: an Activate button for
    upgrade clients who haven't opted in yet; an honest upgrade
-   prompt (no fake price, no dead buy button) for everyone else;
+   prompt (no fake price, no non-working buy button) for everyone else;
    hidden once activated. */
 function renderCoachCard() {
   const card = $('coach-card');
