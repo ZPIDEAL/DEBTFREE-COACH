@@ -46,6 +46,21 @@ if (SECRET) {
 
 const iso = unixTs => (unixTs ? new Date(unixTs * 1000).toISOString() : null);
 
+/* ---------- test-access accounts: billing is disabled ----------
+   Accounts created by the /test-access/<token> link (users.is_test)
+   carry a local-only subscription; NO Stripe object exists for
+   them. Every Stripe-touching handler checks this first and
+   answers with a friendly message instead of a real Stripe call
+   or a confusing "no customer found" error. */
+const TEST_BILLING_ERROR = 'This is a test account — billing is disabled, so there is nothing to charge or change here.';
+function testBillingBlocked(req, res) {
+  if (req.user && store.isTestUser(req.user.user_id)) {
+    res.status(403).json({ error: TEST_BILLING_ERROR, testAccount: true });
+    return true;
+  }
+  return false;
+}
+
 function subToRow(sub) {
   return {
     stripe_customer_id: typeof sub.customer === 'string' ? sub.customer : sub.customer.id,
@@ -59,6 +74,7 @@ function subToRow(sub) {
 
 /* POST /api/billing/checkout — start (or restart) the subscription. */
 async function createCheckout(req, res) {
+  if (testBillingBlocked(req, res)) return;
   if (!configured()) {
     return res.status(503).json({
       error: 'Online checkout is not configured yet (Stripe keys missing). ' +
@@ -100,6 +116,7 @@ async function createCheckout(req, res) {
 
 /* POST /api/billing/portal — self-serve cancel / manage payment method. */
 async function createPortal(req, res) {
+  if (testBillingBlocked(req, res)) return;
   if (!SECRET) {
     return res.status(503).json({ error: 'Billing portal is not configured yet (Stripe keys missing).' });
   }
@@ -131,6 +148,14 @@ function activeSubRow(userId) {
 
 /* GET /api/billing/save-offer — is the customer eligible for a save offer? */
 async function saveOfferStatus(req, res) {
+  if (req.user && store.isTestUser(req.user.user_id)) {
+    return res.json({
+      eligible: false, downsellAvailable: false,
+      downsellConfigured: Boolean(SAVE20_COUPON && ANNUAL_PRICE_ID),
+      blueprintOwned: store.hasBlueprintPurchase(req.user.user_id),
+      testAccount: true,
+    });
+  }
   const sub = activeSubRow(req.user.user_id);
   const offer = store.getSaveOffer(req.user.user_id);
   res.json({
@@ -144,6 +169,7 @@ async function saveOfferStatus(req, res) {
 /* POST /api/billing/downsell {choice: 'monthly'|'annual'} — apply the
    too-expensive save offer. One use per customer, enforced in the DB. */
 async function applyDownsell(req, res) {
+  if (testBillingBlocked(req, res)) return;
   if (!SECRET) return res.status(503).json({ error: 'Billing is not configured yet.' });
   const choice = req.body && req.body.choice;
   if (choice !== 'monthly' && choice !== 'annual') {
@@ -184,6 +210,7 @@ async function applyDownsell(req, res) {
 /* POST /api/billing/cancel {reason} — cancel at end of the billing period.
    The cancel button stays available through every step of the save flow. */
 async function cancelSubscription(req, res) {
+  if (testBillingBlocked(req, res)) return;
   if (!SECRET) return res.status(503).json({ error: 'Billing is not configured yet.' });
   const valid = ['too_expensive', 'not_using', 'other'];
   const reason = valid.includes(req.body && req.body.reason) ? req.body.reason : 'other';
@@ -282,6 +309,7 @@ function syncCoachEntitlement(userId, sub) {
    joins their existing bill on their existing card (Stripe's
    default proration for item adds applies). */
 async function coachUpgradePurchase(req, res) {
+  if (testBillingBlocked(req, res)) return;
   if (!SECRET) return res.status(503).json({ error: 'Billing is not configured yet.' });
   const userId = req.user.user_id;
   if (store.getCoachFlags(userId).upgrade) {
@@ -322,6 +350,7 @@ async function coachUpgradePurchase(req, res) {
 
 /* POST /api/billing/blueprint-checkout — $19 one-time Blueprint PDF. */
 async function blueprintCheckout(req, res) {
+  if (testBillingBlocked(req, res)) return;
   if (!configured()) return res.status(503).json({ error: 'Checkout is not configured yet.' });
   const userId = req.user.user_id;
   if (store.hasBlueprintPurchase(userId)) {
@@ -360,6 +389,7 @@ async function blueprintCheckout(req, res) {
 
 /* GET /api/billing/blueprint?session_id= — verify purchase, stream the PDF. */
 async function blueprintDownload(req, res) {
+  if (testBillingBlocked(req, res)) return;
   if (!SECRET) return res.status(503).json({ error: 'Billing is not configured yet.' });
   const userId = req.user.user_id;
   try {
