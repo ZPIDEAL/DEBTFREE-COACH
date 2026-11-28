@@ -398,11 +398,25 @@ try{if(localStorage.getItem('dfc-consent')==='accepted')dfcEnableManychatPixel()
 
   <section id="tab-coach" class="tab" role="tabpanel" aria-labelledby="tabbtn-coach" tabindex="0">
     <div class="chat-wrap">
+      <!-- Virtual Coach upgrade: activation card / upgrade prompt.
+           Rendered by renderCoachCard() in app.js from /api/me flags. -->
+      <div id="coach-card" class="card coach-card hidden">
+        <h3>🎙️ Your virtual coach</h3>
+        <p id="coach-card-body" class="muted small"></p>
+        <button type="button" id="btn-activate-coach" class="btn btn-primary hidden">Activate your virtual coach</button>
+      </div>
       <div id="chat-log" class="chat-log"></div>
       <div id="chat-status" class="sr-only" role="status" aria-live="polite"></div>
+      <!-- Voice controls (Web Speech API, feature-detected in app.js;
+           shown only after the virtual coach is activated). -->
+      <div id="chat-toolbar" class="chat-toolbar hidden">
+        <button type="button" id="btn-voice" class="btn btn-ghost" aria-pressed="false">🔇 Voice off</button>
+        <span class="muted small">Voice reads my replies aloud. Tap 🎙️ to talk instead of typing.</span>
+      </div>
       <div id="chat-chips" class="chat-chips"></div>
       <form id="chat-form" class="chat-input">
         <input id="chat-text" type="text" placeholder="Ask your coach anything…" autocomplete="off">
+        <button type="button" id="btn-mic" class="btn btn-ghost hidden" aria-label="Talk to your coach">🎙️</button>
         <button type="submit" class="btn btn-primary">Send</button>
       </form>
     </div>
