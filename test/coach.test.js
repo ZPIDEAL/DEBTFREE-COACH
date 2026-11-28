@@ -63,9 +63,9 @@ test('regression: invest reply is education-only, names no products', () => {
 test('planContext: target, next win, roll, saved — all from the simulator', () => {
   const pc = planContext(profile, debts, payments);
   assert.equal(pc.target.id, target.id);
-  assert.equal(pc.nextWin.debt.id, target.id); // target dies first in this fixture
+  assert.equal(pc.nextWin.debt.id, target.id); // target is paid off first in this fixture
   assert.equal(pc.nextWin.month, sim.payoff[target.id]);
-  // Roll = next debt's minimum + extra + minimums freed by the target's death month
+  // Roll = next debt's minimum + extra + minimums freed by the target's payoff month
   const freed = P.activeDebts(debts)
     .filter(d => (sim.payoff[d.id] || Infinity) <= sim.payoff[target.id])
     .reduce((a, d) => a + d.min, 0);
@@ -78,14 +78,14 @@ test('planContext: target, next win, roll, saved — all from the simulator', ()
 
 /* ---------- companion: the new personal replies ---------- */
 
-test("next win: names the soonest-dying debt with its payoff month", () => {
+test('next win: names the soonest-paid-off debt with its payoff month', () => {
   const r = coachReply("What's my next win?", ctx);
   assert.ok(r.includes('Store Card'), r);
   assert.ok(r.includes(P.monthName(sim.payoff['1'])), r);
 });
 
-test('named debt: "when does the Store Card die?" answers from the sim', () => {
-  const r = coachReply('When does the Store Card die?', ctx);
+test('named debt: "when will the Store Card be paid off?" answers from the sim', () => {
+  const r = coachReply('When will the Store Card be paid off?', ctx);
   assert.ok(r.includes('Store Card'), r);
   assert.ok(r.includes(P.monthName(sim.payoff['1'])), r);
   assert.ok(r.includes('month 4'), r);
@@ -99,10 +99,66 @@ test('"this card" resolves to the current target debt', () => {
 
 test('roll: states the exact amount that lands on the next debt', () => {
   const pc = planContext(profile, debts, payments);
-  const r = coachReply('What happens when it dies — where does the money roll?', ctx);
+  const r = coachReply("What happens when it's paid off — where does the money roll?", ctx);
   assert.ok(r.includes(P.money(pc.roll.amount)), r);
   assert.ok(r.includes(pc.roll.next.name), r);
   assert.match(r, /no card company does the roll for you/i);
+});
+
+/* ---------- companion: natural phrasing (Nov 28, 2026) ----------
+   Clients say "paid off", never "when does this card die". Every
+   natural phrasing must land on the right companion reply, and no
+   reply may describe a debt as dying/dead. */
+
+test('natural phrasings: "when is / am I done with / finish paying" hit the payoff-date reply', () => {
+  for (const q of [
+    'When is this card paid off?',
+    'When am I done with this card?',
+    'When do I finish paying off the Store Card?',
+    'When will the Store Card be paid off?',
+  ]) {
+    const r = coachReply(q, ctx);
+    assert.ok(r.includes('Store Card'), `${q} -> ${r}`);
+    assert.ok(r.includes(P.monthName(sim.payoff['1'])), `${q} -> ${r}`);
+  }
+});
+
+test('natural phrasings: "next payoff / paid off next" hit the next-win reply', () => {
+  for (const q of ["What's my next payoff?", 'Which debt gets paid off next?']) {
+    const r = coachReply(q, ctx);
+    assert.ok(r.includes('Store Card'), `${q} -> ${r}`);
+    assert.ok(r.includes(P.monthName(sim.payoff['1'])), `${q} -> ${r}`);
+  }
+});
+
+test('natural phrasing: "what happens when it\'s paid off?" hits the roll reply', () => {
+  const pc = planContext(profile, debts, payments);
+  const r = coachReply("What happens when it's paid off?", ctx);
+  assert.ok(r.includes(P.money(pc.roll.amount)), r);
+  assert.ok(r.includes(pc.roll.next.name), r);
+  assert.match(r, /doesn't move on its own/i);
+});
+
+test('no reply describes a debt as dying or dead', () => {
+  const dieWording = /\b(die|dies|died|dying|dead)\b/i;
+  const questions = [
+    "What's my next win?",
+    "What's my next payoff?",
+    'Which debt gets paid off next?',
+    'When will this card be paid off?',
+    'When is the Store Card paid off?',
+    'When am I done with this card?',
+    "What happens when it's paid off?",
+    'Talk me through a rough month',
+    'How am I doing?',
+    'I use Afterpay a lot',
+    'Should I invest or pay debt?',
+  ];
+  for (const q of questions) {
+    const r = coachReply(q, ctx);
+    assert.ok(!dieWording.test(r), `${q} -> ${r}`);
+  }
+  assert.ok(!dieWording.test(companionBrief(ctx)), 'brief must not use die wording');
 });
 
 test('rough month: date and interest cost match an independent rough simulation', () => {
