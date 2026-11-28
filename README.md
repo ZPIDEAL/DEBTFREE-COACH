@@ -90,6 +90,7 @@ Checkout is created with `trial_period_days: 7`. Stripe collects the card immedi
 - `POST /api/payments`, `DELETE /api/reset`
 - `GET /api/plan?extra=&strategy=`, `POST /api/chat`, `GET /api/academy`, `GET /api/path`
 - `POST /api/coach/activate` — virtual coach opt-in (see below)
+- `POST /api/billing/coach-upgrade` — buy the $5/mo voice coach add-on (see below)
 - `POST /api/billing/checkout`, `POST /api/billing/portal`, `GET /api/billing/status`
 - `POST /webhooks/stripe` (raw body, signature-verified)
 - `GET /api/health`
@@ -115,9 +116,24 @@ Grant the entitlement directly in the DB to test:
 UPDATE profiles SET coach_upgrade = 1 WHERE user_id = <id>;
 ```
 
-The upgrade **price is not set yet**: `COACH_UPGRADE_PRICE_CENTS` (env,
-cents) is the single config point. While unset, the activation card shows
-no price and there is no upgrade checkout anywhere.
+**Price (set Nov 28, 2026): $5/month add-on on top of the $9.99 base —
+$14.99/month total.** `COACH_UPGRADE_PRICE_CENTS` is the config point
+and the code defaults it to 500 when the env var is unset (the env var
+only overrides). Clients buy in-app from the Coach tab: the card shows
+the offer, an explicit confirm step states what happens, and
+`POST /api/billing/coach-upgrade` adds the add-on as a second item to
+their existing Stripe subscription (coach on immediately, $5 joins
+their existing bill; Stripe's default proration for item adds). The
+Stripe price belongs to a dedicated product ("DebtFree Coach — Voice
+Coach Add-on") that the server creates once via its own API key,
+finds again by lookup key (`dfc_voice_coach_monthly`), and reuses —
+the id is cached in memory and persisted in `app_settings`
+(`STRIPE_COACH_PRICE_ID` env can pin an existing price instead). The
+Stripe webhook keeps the entitlement honest: if the add-on item is
+removed or the subscription leaves trialing/active (past due,
+canceled), `coach_upgrade` is cleared and the voice locks again
+(`coach_activated` stays recorded); if the subscription is deleted,
+the entitlement is cleared with it.
 
 ## Security notes
 
