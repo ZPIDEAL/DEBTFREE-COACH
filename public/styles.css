@@ -135,6 +135,8 @@ input[type=range]{accent-color:var(--green); margin:1rem 0 .5rem}
 .coach-card{margin:.25rem 0 .6rem}
 .coach-card h3{margin:.1rem 0 .4rem}
 .coach-card .btn{width:auto; margin-top:.4rem}
+#coach-upgrade-confirm{margin-top:.5rem; border-top:1px solid var(--border,#2a3350); padding-top:.5rem}
+#coach-upgrade-error{color:#ff8a8a; margin-top:.4rem}
 .chat-toolbar{display:flex; align-items:center; gap:.6rem; padding:.35rem 0; flex-wrap:wrap}
 .chat-toolbar .btn{width:auto}
 #btn-mic.listening{outline:2px solid var(--green); color:var(--green)}
