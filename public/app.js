@@ -903,14 +903,19 @@ function renderVoiceControls() {
   if (mic) mic.classList.toggle('hidden', !(f.activated && SpeechRec));
 }
 /* The card at the top of the Coach tab: an Activate button for
-   upgrade clients who haven't opted in yet; an honest upgrade
-   prompt (no fake price, no non-working buy button) for everyone else;
+   upgrade clients who haven't opted in yet; the $5/mo add-on offer
+   for everyone else — the buy button first opens an explicit
+   confirm step that says exactly what happens (coach on now, $5
+   added to the existing bill) before anything calls the API;
    hidden once activated. */
 function renderCoachCard() {
   const card = $('coach-card');
   if (!card) return;
   const f = coachFlags();
   const btn = $('btn-activate-coach');
+  const upBtn = $('btn-coach-upgrade');
+  const confirmBox = $('coach-upgrade-confirm');
+  if (confirmBox) confirmBox.classList.add('hidden');
   if (f.activated) {
     card.classList.add('hidden');
   } else {
@@ -920,16 +925,56 @@ function renderCoachCard() {
         'Your Virtual Coach upgrade is on. Activate it and I\'ll greet you with a personal brief built from your real numbers — then stay with you for the whole journey: your next win, each debt\'s payoff date, the roll, rough-month math, and voice so you can talk to me hands-free.';
       btn.classList.remove('hidden');
       btn.onclick = activateCoach;
+      if (upBtn) upBtn.classList.add('hidden');
     } else {
+      const addon = f.priceCents ? `$${(f.priceCents / 100).toFixed(2)}` : '$5.00';
+      const total = f.priceCents ? `$${((999 + f.priceCents) / 100).toFixed(2)}` : '$14.99';
       $('coach-card-body').innerHTML =
         'A voice companion that knows <em>your</em> numbers — your balances, your payoff order under the plan you chose, your next win — and talks you through the journey, rough months included.' +
-        (f.priceCents
-          ? `<br><br>Part of the Virtual Coach upgrade — $${(f.priceCents / 100).toFixed(2)}/mo.`
-          : '<br><br>Part of the Virtual Coach upgrade.');
+        `<br><br><strong>Add your voice coach — ${addon}/mo on top of your $9.99 plan (total ${total}/mo).</strong>`;
       btn.classList.add('hidden');
+      if (upBtn) {
+        upBtn.textContent = `Add voice coach — ${addon}/mo`;
+        upBtn.classList.remove('hidden');
+        upBtn.onclick = showCoachUpgradeConfirm;
+      }
     }
   }
   renderVoiceControls();
+}
+/* Confirm step: states plainly what happens before the purchase
+   API is called — no one-click surprises. */
+function showCoachUpgradeConfirm() {
+  const f = coachFlags();
+  const addon = f.priceCents ? `$${(f.priceCents / 100).toFixed(2)}` : '$5.00';
+  const total = f.priceCents ? `$${((999 + f.priceCents) / 100).toFixed(2)}` : '$14.99';
+  const s = (ME && ME.subscription) || {};
+  const trialNote = s.status === 'trialing'
+    ? ` You're still in your free trial, so the ${addon} starts with your first regular bill — nothing is charged today.`
+    : '';
+  $('coach-upgrade-confirm-body').textContent =
+    `Here's exactly what happens: your voice coach turns on right away. ${addon}/month is added to your existing DebtFree Coach subscription — same card, same bill — for a total of ${total}/month. It renews monthly with your plan, and you can remove it anytime in Manage billing.${trialNote}`;
+  const err = $('coach-upgrade-error');
+  if (err) { err.textContent = ''; err.classList.add('hidden'); }
+  $('coach-upgrade-confirm').classList.remove('hidden');
+  $('btn-coach-upgrade').classList.add('hidden');
+  $('btn-coach-upgrade-yes').onclick = buyCoachUpgrade;
+  $('btn-coach-upgrade-no').onclick = () => renderCoachCard();
+}
+async function buyCoachUpgrade() {
+  const yes = $('btn-coach-upgrade-yes');
+  const err = $('coach-upgrade-error');
+  if (yes) yes.disabled = true;
+  try {
+    const { coach } = await api('POST', '/api/billing/coach-upgrade');
+    if (coach && ME) ME.coach = coach;
+    renderCoachCard();
+    botSay('🎙️ Your voice coach is on your plan. Tap <strong>Activate your virtual coach</strong> above whenever you\'re ready, and I\'ll walk your plan with you out loud.');
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.classList.remove('hidden'); }
+  } finally {
+    if (yes) yes.disabled = false;
+  }
 }
 async function activateCoach() {
   const btn = $('btn-activate-coach');
