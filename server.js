@@ -23,19 +23,17 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 /* ============================================================
-   VIRTUAL COACH UPGRADE — PRICE CONFIG POINT.
-   The voice companion coach is an upgrade service. Its price is
-   Chris's decision and is NOT set yet. When he sets it, put the
-   amount (in cents, e.g. 500 = $5) in the COACH_UPGRADE_PRICE_CENTS
-   env var (Render dashboard) — the activation card will then show
-   the price. Until then it stays null: the card shows no price and
-   there is no buy button or checkout for the upgrade anywhere.
-   Entitlement itself lives on the profile (profiles.coach_upgrade).
+   VIRTUAL COACH UPGRADE — PRICE.
+   Price approved by Chris Nov 28, 2026: $5/month add-on on top of
+   the $9.99 base subscription ($14.99/month total). The resolver
+   lives in stripe.js (COACH_UPGRADE_PRICE_CENTS there): the code
+   default is 500 cents; the env var of the same name overrides it.
+   Clients buy it in-app (POST /api/billing/coach-upgrade adds the
+   item to their existing subscription); entitlement lives on the
+   profile (profiles.coach_upgrade) and is kept in sync by the
+   Stripe webhook (see stripe.js syncCoachEntitlement).
    ============================================================ */
-const COACH_UPGRADE_PRICE_CENTS = (() => {
-  const v = Number(process.env.COACH_UPGRADE_PRICE_CENTS);
-  return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
-})();
+const COACH_UPGRADE_PRICE_CENTS = billing.COACH_UPGRADE_PRICE_CENTS;
 
 /* ---------- security headers ---------- */
 app.use(helmet({
@@ -270,9 +268,8 @@ app.post('/api/chat', auth.requireUser, auth.requireSubscription, requireOnboard
 });
 
 /* Virtual coach activation — the client's explicit opt-in click.
-   Requires the upgrade entitlement (profiles.coach_upgrade); there
-   is deliberately no checkout here until Chris sets the price (see
-   COACH_UPGRADE_PRICE_CENTS above). On activation the coach greets
+   Requires the upgrade entitlement (profiles.coach_upgrade), bought
+   via POST /api/billing/coach-upgrade (see stripe.js). On activation the coach greets
    the client by name with a personal brief from their real numbers
    (the brief is generated and shown in-app only — the name never
    goes to the AI provider). */
@@ -307,6 +304,9 @@ app.post('/api/billing/portal', auth.requireUser, billing.createPortal);
 app.get('/api/billing/save-offer', auth.requireUser, billing.saveOfferStatus);
 app.post('/api/billing/downsell', auth.requireUser, billing.applyDownsell);
 app.post('/api/billing/cancel', auth.requireUser, billing.cancelSubscription);
+/* Voice Coach upgrade: adds the $5/mo add-on item to the client's
+   existing subscription (after their explicit in-app confirm). */
+app.post('/api/billing/coach-upgrade', auth.requireUser, billing.coachUpgradePurchase);
 app.post('/api/billing/blueprint-checkout', auth.requireUser, billing.blueprintCheckout);
 app.get('/api/billing/blueprint', auth.requireUser, billing.blueprintDownload);
 /* Standalone Blueprint sale on the public /debt-free-date page — no account.
