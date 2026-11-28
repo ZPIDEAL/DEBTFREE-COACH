@@ -20,8 +20,9 @@
      50 AI replies per user per day (in-memory; resets on
      server restart, which is fine at this scale). The existing
      express rate limiter (chatLimiter, 40/min) still applies.
-   - Privacy: the summary carries totals, strategy, and the
-     top target debt — never the user's name or email.
+   - Privacy: the summary carries totals, strategy, the per-debt
+     payoff picture, and logged-payment progress — never the
+     user's name or email.
    ============================================================ */
 'use strict';
 
@@ -42,34 +43,70 @@ function isFallbackReply(reply) {
   return typeof reply === 'string' && reply.includes("didn't quite catch that one");
 }
 
-/* Short plan summary for the model. Totals and strategy only —
-   never the user's name or email. */
-function planSummary(profile, debts, plan) {
+const P = require('./shared/payoff');
+
+/* Plan summary for the model: the client's real per-debt picture
+   under their chosen plan (virtual coach companion, Nov 28, 2026) —
+   payoff order with projected payoff dates, interest saved vs
+   minimums, and progress from logged payments. Still never the
+   user's name or email. */
+function planSummary(profile, debts, plan, payments) {
   const p = profile || {};
   const ds = Array.isArray(debts) ? debts : [];
   const active = ds.filter(d => Number(d.balance) > 0);
+  const strategy = (plan && plan.strategy) || p.strategy || 'avalanche';
+  const extra = plan && plan.extra !== undefined && plan.extra !== null
+    ? plan.extra : (p.extra || 0);
   const highestApr = active.length ? Math.max(...active.map(d => Number(d.apr) || 0)) : 0;
-  const order = [...active].sort((a, b) => {
-    if ((p.strategy || 'avalanche') === 'snowball') return Number(a.balance) - Number(b.balance);
-    return Number(b.apr) - Number(a.apr);
-  });
+  const order = P.priorityOrder(active.map(d => ({ ...d, id: String(d.id) })), strategy);
   const top = order[0] || null;
   const money = n => '$' + Math.round(Number(n) || 0).toLocaleString('en-US');
+  const monthLabel = m => {
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + m);
+    return d.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+  };
+  const payoff = (plan && plan.payoff) || {};
   const lines = [
     `Total debt: ${money(plan && plan.totalDebt)} across ${active.length} active debt(s).`,
-    `Strategy: ${(plan && plan.strategy) || p.strategy || 'avalanche'}; extra payment: ${money((plan && plan.extra) || p.extra || 0)}/month; minimums total: ${money((plan && plan.totalMins) || 0)}/month.`,
+    `Strategy: ${strategy}; extra payment: ${money(extra)}/month; minimums total: ${money((plan && plan.totalMins) || 0)}/month.`,
     plan && plan.months
-      ? `Debt-free date: ${plan.months} months from now; total interest ahead: ${money(plan.interest)}.`
-      : `At minimums only, the payoff math does not close right now (minimums do not cover the interest).`,
+      ? `Debt-free date: ${plan.months} months from now (${monthLabel(plan.months)}); total interest ahead: ${money(plan.interest)}.`
+      : `At the current payment level, the payoff math does not close right now (minimums do not cover the interest).`,
     top
       ? `Top payoff target: ${top.name}, ${money(top.balance)} at ${top.apr}% APR.`
       : `No active debts.`,
     `Highest APR in the mix: ${highestApr}%.`,
+  ];
+  if (order.length) {
+    lines.push('Payoff order under their chosen plan (balance, APR, projected payoff):');
+    order.forEach((d, i) => {
+      const m = payoff[String(d.id)];
+      lines.push(`${i + 1}. ${d.name}: ${money(d.balance)} at ${d.apr}% APR${m ? ` — paid off ${monthLabel(m)} (month ${m})` : ''}.`);
+    });
+  }
+  /* Interest saved vs minimums only — the simulator's own numbers. */
+  try {
+    const base = P.simulatePayoff(P.activeDebts(ds.map(d => ({ ...d, id: String(d.id) }))), 0, strategy);
+    if (plan && plan.months && !base.stalled) {
+      lines.push(`Interest saved vs paying minimums only: ${money(Math.max(0, base.interest - (plan.interest || 0)))}.`);
+    } else if (base.stalled) {
+      lines.push('Paying minimums only would never pay these debts off (the minimums do not cover the interest).');
+    }
+  } catch (_) { /* summary stays valid without this line */ }
+  /* Progress from payments the client has logged in the app. */
+  const pays = Array.isArray(payments) ? payments : [];
+  if (pays.length) {
+    const tot = pays.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+    lines.push(`Progress so far: ${pays.length} payment(s) logged in the app, ${money(tot)} total paid toward debts.`);
+  }
+  const gone = ds.filter(d => !(Number(d.balance) > 0));
+  if (gone.length) lines.push(`Debts already eliminated: ${gone.map(d => d.name).join(', ')}.`);
+  lines.push(
     `Cash savings right now: ${money(p.savings || 0)}; monthly expenses: ${money(p.expenses || 0)}.`,
     p.has401k === 'yes'
       ? `Has a workplace retirement plan; getting the full employer match: ${p.match === 'yes' ? 'yes' : 'no'}.`
       : `No workplace retirement plan.`,
-  ];
+  );
   return lines.join('\n');
 }
 
