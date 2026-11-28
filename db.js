@@ -6,6 +6,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const Database = require('better-sqlite3');
 
 const DB_PATH = process.env.DB_PATH || './data/debtfree.db';
@@ -20,6 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
+  is_test INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -129,6 +132,13 @@ CREATE TABLE IF NOT EXISTS app_settings (
 for (const col of ['coach_upgrade', 'coach_activated']) {
   const has = db.prepare('PRAGMA table_info(profiles)').all().some(r => r.name === col);
   if (!has) db.exec(`ALTER TABLE profiles ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+}
+/* Test-access flag (Nov 28, 2026): accounts created by the
+   /test-access/<token> link are marked so they can be excluded
+   from real-user counts and blocked from real Stripe actions. */
+{
+  const has = db.prepare('PRAGMA table_info(users)').all().some(r => r.name === 'is_test');
+  if (!has) db.exec('ALTER TABLE users ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0');
 }
 
 /* Prune expired sessions opportunistically (cheap, runs on boot + hourly). */
@@ -381,6 +391,66 @@ function setSetting(key, value) {
     .run(key, value == null ? null : String(value));
 }
 
+/* ---- test-access accounts + link token ----
+   The /test-access/<token> link (server.js) lets Chris walk the
+   ENTIRE client journey at no cost with Stripe fully out of the
+   loop. Every visit creates a FRESH account (is_test = 1) with a
+   local-only active subscription (synthetic Stripe ids, no Stripe
+   objects are ever created) and the Voice Coach upgrade unlocked,
+   landing on onboarding. Billing actions on these accounts are
+   blocked in stripe.js with a friendly "test account" message.
+   The link token lives in app_settings ('test_access_token') so it
+   survives deploys on the data disk; the TEST_ACCESS_TOKEN env var
+   overrides it. To DISABLE the link: set the stored value to ''
+   (the row's existence stops the first-boot re-seed below). */
+const TEST_ACCESS_SETTING_KEY = 'test_access_token';
+function getTestAccessToken() {
+  if (process.env.TEST_ACCESS_TOKEN) return process.env.TEST_ACCESS_TOKEN;
+  return getSetting(TEST_ACCESS_SETTING_KEY);
+}
+function setTestAccessToken(token) {
+  setSetting(TEST_ACCESS_SETTING_KEY, token == null ? '' : String(token));
+  return getTestAccessToken();
+}
+function isTestUser(userId) {
+  const u = getUserById(userId);
+  return !!(u && u.is_test);
+}
+function createTestAccount() {
+  const email = `test-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}@test.debtfreecoach.local`;
+  // Random password, never disclosed: the account is reachable only
+  // through the session the link creates, not by logging in.
+  const hash = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 10);
+  const periodEnd = new Date(Date.now() + 30 * 86400000).toISOString();
+  const tx = db.transaction(() => {
+    const r = db.prepare('INSERT INTO users (email, password_hash, is_test) VALUES (?, ?, 1)')
+      .run(email, hash);
+    const userId = r.lastInsertRowid;
+    // Profile exists from the start (so the coach flags read
+    // correctly) but onboarded stays 0: the link lands on onboarding.
+    db.prepare('INSERT INTO profiles (user_id, coach_upgrade) VALUES (?, 1)').run(userId);
+    // Local-only subscription row in the fully-active state a paid
+    // row carries — synthetic ids, nothing exists in Stripe.
+    db.prepare(`INSERT INTO subscriptions
+        (user_id, stripe_customer_id, stripe_subscription_id, status, current_period_end)
+        VALUES (?, 'test_customer', 'test_subscription', 'active', ?)`).run(userId, periodEnd);
+    return getUserById(userId);
+  });
+  return tx();
+}
+/* First-boot seeding: if the token has never been stored and no env
+   var provides one, generate a long random token and persist it.
+   Runs once per database; an existing row (even an empty one, the
+   disabled state) is respected. */
+try {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(TEST_ACCESS_SETTING_KEY);
+  if (!row && !process.env.TEST_ACCESS_TOKEN) {
+    setSetting(TEST_ACCESS_SETTING_KEY, crypto.randomBytes(32).toString('hex'));
+  }
+} catch (e) {
+  console.error('Test-access token seeding failed:', e.message);
+}
+
 /* ---- full reset (profile + debts + payments; keeps account & subscription) ---- */
 function resetUserData(userId) {
   const tx = db.transaction(uid => {
@@ -404,5 +474,6 @@ module.exports = {
   createGuestBlueprintOrder, getGuestBlueprintOrder, setGuestBlueprintSession, markGuestBlueprintPaid,
   getCoachFlags, setCoachUpgrade, setCoachActivated,
   getSetting, setSetting,
+  getTestAccessToken, setTestAccessToken, isTestUser, createTestAccount,
   resetUserData,
 };
