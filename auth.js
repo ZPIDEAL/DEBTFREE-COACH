@@ -170,6 +170,6 @@ function logout(req, res) {
 module.exports = {
   COOKIE_NAME, attachUser, requireUser, requireSubscription, subscriptionInfo,
   authLimiter, chatLimiter, apiLimiter,
-  signup, login, logout,
+  signup, login, logout, setSessionCookie,
   validEmail, validPassword, num, str,
 };
