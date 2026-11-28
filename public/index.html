@@ -404,6 +404,15 @@ try{if(localStorage.getItem('dfc-consent')==='accepted')dfcEnableManychatPixel()
         <h3>🎙️ Your virtual coach</h3>
         <p id="coach-card-body" class="muted small"></p>
         <button type="button" id="btn-activate-coach" class="btn btn-primary hidden">Activate your virtual coach</button>
+        <button type="button" id="btn-coach-upgrade" class="btn btn-primary hidden">Add voice coach — $5/mo</button>
+        <!-- Explicit confirm step before anything touches the
+             subscription: what happens, what it costs, how to undo. -->
+        <div id="coach-upgrade-confirm" class="hidden">
+          <p id="coach-upgrade-confirm-body" class="muted small"></p>
+          <button type="button" id="btn-coach-upgrade-yes" class="btn btn-primary">Yes, add it</button>
+          <button type="button" id="btn-coach-upgrade-no" class="btn btn-ghost">Not now</button>
+          <p id="coach-upgrade-error" class="small hidden" role="alert"></p>
+        </div>
       </div>
       <div id="chat-log" class="chat-log"></div>
       <div id="chat-status" class="sr-only" role="status" aria-live="polite"></div>
