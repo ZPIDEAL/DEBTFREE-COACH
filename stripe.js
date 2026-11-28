@@ -19,6 +19,24 @@ const APP_URL = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, 
 
 const BLUEPRINT_CENTS = 1900; // $19 one-time
 
+/* ---------- Virtual Coach upgrade ($5/mo add-on) ----------
+   Price approved by Chris Nov 28, 2026: $5/month on top of the
+   $9.99 base subscription = $14.99/month total. The code DEFAULT
+   is 500 (cents) so no dashboard step is needed to sell at $5;
+   COACH_UPGRADE_PRICE_CENTS in the environment overrides it.
+   The Stripe price itself is created once by the server (see
+   ensureCoachPriceId) — STRIPE_COACH_PRICE_ID may pin an existing
+   price id instead. */
+const COACH_UPGRADE_PRICE_CENTS = (() => {
+  const v = Number(process.env.COACH_UPGRADE_PRICE_CENTS);
+  return Number.isFinite(v) && v > 0 ? Math.round(v) : 500;
+})();
+const COACH_PRICE_LOOKUP_KEY = 'dfc_voice_coach_monthly';
+const COACH_PRODUCT_NAME = 'DebtFree Coach — Voice Coach Add-on';
+const COACH_PRICE_ID_ENV = process.env.STRIPE_COACH_PRICE_ID || '';
+const COACH_PRICE_SETTING_KEY = 'stripe_coach_price_id';
+let coachPriceIdCache = null;
+
 const configured = () => Boolean(SECRET && PRICE_ID);
 
 let stripe = null;
@@ -183,6 +201,122 @@ async function cancelSubscription(req, res) {
   } catch (e) {
     console.error('Cancel error:', e.message);
     res.status(502).json({ error: 'Could not cancel. Please try again or contact support.' });
+  }
+}
+
+/* ---------- Virtual Coach upgrade: price + purchase + sync ---------- */
+
+/* The coach add-on price id WITHOUT creating anything: env pin,
+   in-memory cache, or the id persisted in app_settings when the
+   price was first created. Returns null when the price has never
+   been created (then no subscription can carry the add-on item,
+   so webhook sync has nothing to match and leaves flags alone). */
+function getKnownCoachPriceId() {
+  if (COACH_PRICE_ID_ENV) return COACH_PRICE_ID_ENV;
+  if (coachPriceIdCache) return coachPriceIdCache;
+  const saved = store.getSetting(COACH_PRICE_SETTING_KEY);
+  if (saved) { coachPriceIdCache = saved; return saved; }
+  return null;
+}
+
+/* Ensure a recurring $COACH_UPGRADE_PRICE_CENTS/mo USD price exists
+   for the coach add-on, creating the dedicated product + price via
+   the site's own Stripe key on first use. The price carries a
+   stable lookup_key so a lost local record can re-find it; the id
+   is persisted in app_settings and cached in memory. */
+async function ensureCoachPriceId() {
+  const known = getKnownCoachPriceId();
+  if (known) return known;
+  const found = await stripe.prices.list({
+    lookup_keys: [COACH_PRICE_LOOKUP_KEY], active: true, limit: 1,
+  });
+  let price = (found.data || []).find(p =>
+    p.unit_amount === COACH_UPGRADE_PRICE_CENTS && p.currency === 'usd'
+    && p.recurring && p.recurring.interval === 'month');
+  if (!price) {
+    const product = await stripe.products.create({
+      name: COACH_PRODUCT_NAME,
+      description: 'Voice companion coach add-on for a DebtFree Coach subscription.',
+      metadata: { dfc_key: 'voice_coach_addon' },
+    });
+    price = await stripe.prices.create({
+      product: product.id,
+      currency: 'usd',
+      unit_amount: COACH_UPGRADE_PRICE_CENTS,
+      recurring: { interval: 'month' },
+      lookup_key: COACH_PRICE_LOOKUP_KEY,
+      metadata: { dfc_key: 'voice_coach_addon' },
+    });
+  }
+  coachPriceIdCache = price.id;
+  store.setSetting(COACH_PRICE_SETTING_KEY, price.id);
+  return price.id;
+}
+
+/* Does this Stripe subscription carry the coach add-on item? */
+function subHasCoachItem(sub, priceId) {
+  if (!sub || !priceId || !sub.items || !Array.isArray(sub.items.data)) return false;
+  return sub.items.data.some(it => it && it.price && it.price.id === priceId);
+}
+
+/* Single source of truth for the entitlement: the client has the
+   coach while their subscription is trialing/active AND carries
+   the add-on item. Anything else (item removed in the portal,
+   past_due, canceled, unpaid…) locks the voice coach again.
+   coach_activated is left as recorded — it just has no effect
+   while the entitlement is off. Used by the purchase flow and by
+   the webhook handlers; exported for tests. */
+function syncCoachEntitlement(userId, sub) {
+  const priceId = getKnownCoachPriceId();
+  if (!priceId || !sub) return store.getCoachFlags(userId);
+  const entitled = ['trialing', 'active'].includes(sub.status) && subHasCoachItem(sub, priceId);
+  const flags = store.getCoachFlags(userId);
+  if (flags.upgrade !== entitled) store.setCoachUpgrade(userId, entitled);
+  return store.getCoachFlags(userId);
+}
+
+/* POST /api/billing/coach-upgrade — add the $5/mo Voice Coach item
+   to the client's EXISTING subscription. The client reaches this
+   only after an explicit in-app confirm step (see app.js); there
+   is no one-click path. The coach turns on immediately; the $5
+   joins their existing bill on their existing card (Stripe's
+   default proration for item adds applies). */
+async function coachUpgradePurchase(req, res) {
+  if (!SECRET) return res.status(503).json({ error: 'Billing is not configured yet.' });
+  const userId = req.user.user_id;
+  if (store.getCoachFlags(userId).upgrade) {
+    return res.json({ ok: true, already: true, coach: { ...store.getCoachFlags(userId), priceCents: COACH_UPGRADE_PRICE_CENTS } });
+  }
+  const row = store.getSubscription(userId);
+  if (!row || !row.stripe_subscription_id) {
+    return res.status(400).json({ error: 'No subscription found for this account yet.' });
+  }
+  if (!['trialing', 'active', 'past_due'].includes(row.status)) {
+    return res.status(400).json({ error: 'Your subscription is not active — restart it before adding the voice coach.' });
+  }
+  try {
+    const priceId = await ensureCoachPriceId();
+    const live = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    if (!['trialing', 'active', 'past_due'].includes(live.status)) {
+      return res.status(400).json({ error: 'Your subscription is not active — restart it before adding the voice coach.' });
+    }
+    let updated = live;
+    if (!subHasCoachItem(live, priceId)) {
+      updated = await stripe.subscriptions.update(live.id, {
+        items: [{ price: priceId, quantity: 1 }],
+      });
+    }
+    store.upsertSubscription(userId, subToRow(updated));
+    // Adding an item to a past_due subscription does not revive it:
+    // entitlement follows the same status rule as the webhook sync.
+    const flags = syncCoachEntitlement(userId, updated);
+    if (!flags.upgrade && updated.status === 'past_due') {
+      return res.status(402).json({ error: 'Your subscription has a past-due balance — update your payment method and the voice coach will turn on.' });
+    }
+    res.json({ ok: true, coach: { ...flags, priceCents: COACH_UPGRADE_PRICE_CENTS } });
+  } catch (e) {
+    console.error('Coach upgrade error:', e.message);
+    res.status(502).json({ error: 'Could not add the voice coach. Please try again.' });
   }
 }
 
@@ -394,13 +528,20 @@ async function webhook(req, res) {
       }
       case 'customer.subscription.updated': {
         const sub = event.data.object;
-        const userId = Number(sub.metadata.userId);
-        if (userId) store.upsertSubscription(userId, subToRow(sub));
-        else {
+        let userId = Number(sub.metadata.userId) || null;
+        if (!userId) {
           // Fall back: match by subscription id (e.g. trials started elsewhere).
           const row = store.db.prepare(
             'SELECT user_id FROM subscriptions WHERE stripe_subscription_id = ?').get(sub.id);
-          if (row) store.upsertSubscription(row.user_id, subToRow(sub));
+          if (row) userId = row.user_id;
+        }
+        if (userId) {
+          store.upsertSubscription(userId, subToRow(sub));
+          // Voice Coach entitlement follows the subscription: item
+          // removed (e.g. in the billing portal) or status drops out
+          // of trialing/active -> coach locks again; recovery with
+          // the item still on restores it.
+          syncCoachEntitlement(userId, sub);
         }
         break;
       }
@@ -408,7 +549,10 @@ async function webhook(req, res) {
         const sub = event.data.object;
         const row = store.db.prepare(
           'SELECT user_id FROM subscriptions WHERE stripe_subscription_id = ?').get(sub.id);
-        if (row) store.setSubscriptionStatus(row.user_id, 'canceled'); // access revoked
+        if (row) {
+          store.setSubscriptionStatus(row.user_id, 'canceled'); // access revoked
+          store.setCoachUpgrade(row.user_id, false); // voice coach ends with the subscription
+        }
         break;
       }
       case 'invoice.payment_failed': {
@@ -437,4 +581,7 @@ module.exports = {
   saveOfferStatus, applyDownsell, cancelSubscription,
   blueprintCheckout, blueprintDownload,
   guestBlueprintCheckout, guestBlueprintDownload,
+  COACH_UPGRADE_PRICE_CENTS, coachUpgradePurchase,
+  /* Exported for tests: price/item resolution + entitlement sync. */
+  getKnownCoachPriceId, subHasCoachItem, syncCoachEntitlement,
 };
