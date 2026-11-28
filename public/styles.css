@@ -131,6 +131,13 @@ input[type=range]{accent-color:var(--green); margin:1rem 0 .5rem}
 .chat-input{display:flex; gap:.6rem; padding:.5rem 0}
 .chat-input input{margin:0}
 .chat-input .btn{width:auto}
+/* Virtual Coach: activation card, voice toolbar, mic */
+.coach-card{margin:.25rem 0 .6rem}
+.coach-card h3{margin:.1rem 0 .4rem}
+.coach-card .btn{width:auto; margin-top:.4rem}
+.chat-toolbar{display:flex; align-items:center; gap:.6rem; padding:.35rem 0; flex-wrap:wrap}
+.chat-toolbar .btn{width:auto}
+#btn-mic.listening{outline:2px solid var(--green); color:var(--green)}
 
 /* ---------- Investing path & academy ---------- */
 .path-list{margin:0; padding-left:1.25rem}
