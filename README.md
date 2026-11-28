@@ -89,11 +89,35 @@ Checkout is created with `trial_period_days: 7`. Stripe collects the card immedi
 - `GET|PUT /api/profile`, `GET|POST /api/debts`, `PUT|DELETE /api/debts/:id`
 - `POST /api/payments`, `DELETE /api/reset`
 - `GET /api/plan?extra=&strategy=`, `POST /api/chat`, `GET /api/academy`, `GET /api/path`
+- `POST /api/coach/activate` — virtual coach opt-in (see below)
 - `POST /api/billing/checkout`, `POST /api/billing/portal`, `GET /api/billing/status`
 - `POST /webhooks/stripe` (raw body, signature-verified)
 - `GET /api/health`
 
 Paid endpoints require login + subscription status `active`/`trialing` (HTTP 402 otherwise).
+
+## Virtual Coach (voice companion upgrade)
+
+An opt-in upgrade: a voice companion that knows the client's real numbers.
+The coach's context (rule-based replies in `shared/coach.js` and the summary
+sent to the Claude fallback in `ai-coach.js`) includes the per-debt picture
+under the client's chosen plan — payoff order and dates, current target,
+next win, the roll amount, interest saved vs minimums, and progress from
+logged payments. Voice uses the browser's Web Speech APIs (recognition +
+synthesis, feature-detected, default off); there is no voice vendor.
+
+Gating lives on the profile: `profiles.coach_upgrade` (entitlement) and
+`profiles.coach_activated` (the client's opt-in click, via
+`POST /api/coach/activate`, which returns a personal greeting brief).
+Grant the entitlement directly in the DB to test:
+
+```sql
+UPDATE profiles SET coach_upgrade = 1 WHERE user_id = <id>;
+```
+
+The upgrade **price is not set yet**: `COACH_UPGRADE_PRICE_CENTS` (env,
+cents) is the single config point. While unset, the activation card shows
+no price and there is no upgrade checkout anywhere.
 
 ## Security notes
 
