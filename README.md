@@ -91,6 +91,7 @@ Checkout is created with `trial_period_days: 7`. Stripe collects the card immedi
 - `GET /api/plan?extra=&strategy=`, `POST /api/chat`, `GET /api/academy`, `GET /api/path`
 - `POST /api/coach/activate` — virtual coach opt-in (see below)
 - `POST /api/billing/coach-upgrade` — buy the $5/mo voice coach add-on (see below)
+- `GET /test-access/<token>` — owner walkthrough link (see "Test access" below)
 - `POST /api/billing/checkout`, `POST /api/billing/portal`, `GET /api/billing/status`
 - `POST /webhooks/stripe` (raw body, signature-verified)
 - `GET /api/health`
@@ -134,6 +135,35 @@ removed or the subscription leaves trialing/active (past due,
 canceled), `coach_upgrade` is cleared and the voice locks again
 (`coach_activated` stays recorded); if the subscription is deleted,
 the entitlement is cleared with it.
+
+## Test access (owner walkthrough link)
+
+`GET /test-access/<token>` lets the owner walk the **entire** client
+journey at no cost, with Stripe completely out of the loop. Every
+visit creates a **fresh** test account — `users.is_test = 1`, a
+local-only `active` subscription row with synthetic Stripe ids
+(`test_customer` / `test_subscription`; no Stripe objects exist),
+and `profiles.coach_upgrade = 1` so the voice coach can be activated
+— then logs it in with the normal session cookie and lands on
+onboarding. Re-open the link any time for a clean start.
+
+The token is a long random secret stored server-side in
+`app_settings` (`test_access_token`), seeded automatically on first
+boot; the `TEST_ACCESS_TOKEN` env var overrides it when set. Read
+the live token from a database backup (app_settings table) or set
+the env var in the host dashboard. Wrong/absent token → 404. To
+**disable** the link, set the stored value to empty (the row's
+existence prevents re-seeding):
+
+```sql
+UPDATE app_settings SET value = '' WHERE key = 'test_access_token';
+```
+
+Test accounts are blocked from every Stripe-touching action
+(checkout, billing portal, downsell, cancel, coach-upgrade purchase,
+Blueprint checkout/download) with a friendly "This is a test
+account — billing is disabled" response, and the `is_test` flag is
+how real-user counts exclude them.
 
 ## Security notes
 
