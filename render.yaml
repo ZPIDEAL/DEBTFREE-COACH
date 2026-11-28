@@ -32,3 +32,5 @@ services:
         sync: false # set in the Render dashboard (Anthropic console API key, sk-ant-...); without it the coach stays rule-based
       - key: ANTHROPIC_WORKSPACE_ID
         sync: false # set in the Render dashboard; Chris's Anthropic account requires the anthropic-workspace-id header (verified live Nov 15, 2026)
+      - key: COACH_UPGRADE_PRICE_CENTS
+        sync: false # Virtual Coach upgrade price in cents (e.g. 500 = $5). NOT SET YET — Chris's decision; while unset, the coach activation card shows no price and there is no upgrade checkout
