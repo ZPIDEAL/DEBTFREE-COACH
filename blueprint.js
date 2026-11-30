@@ -182,7 +182,9 @@ function buildBlueprintDataFromParts(input) {
     (planSim.payoff[a.id] || 1e9) - (planSim.payoff[b.id] || 1e9));
 
   return {
-    name: input.name || 'there',
+    // First name for the cover line. Empty string when none was given —
+    // the header then prints just the date; never a placeholder word.
+    name: String(input.name || '').trim().replace(/\s+/g, ' ').slice(0, 80),
     generatedAt: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
     debts, totalDebt, totalMins, strategy,
     enteredExtra,
@@ -232,7 +234,7 @@ function header(doc, data) {
     .text('Your Debt-Free Date Blueprint', { align: 'left' });
   doc.moveDown(0.2);
   doc.fillColor(MUTED).fontSize(11).font('Helvetica')
-    .text(`Prepared for ${data.name}  •  ${data.generatedAt}`);
+    .text(data.name ? `Prepared for ${data.name}  •  ${data.generatedAt}` : data.generatedAt);
   doc.moveDown(0.3);
   doc.strokeColor(GREEN).lineWidth(2)
     .moveTo(doc.page.margins.left, doc.y)
