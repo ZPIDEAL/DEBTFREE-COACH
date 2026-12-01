@@ -124,6 +124,19 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+/* First-party funnel measurement (Dec 1, 2026). Privacy-minimal by
+   design: event type, page path, coarse source (utm_source or the
+   referrer's host or 'direct') and a timestamp — never names,
+   emails, IPs, user agents, or anything a visitor typed. */
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  type TEXT NOT NULL,
+  path TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'direct'
+);
+CREATE INDEX IF NOT EXISTS idx_events_type ON events(type);
+CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
 `);
 
 /* Additive migrations: CREATE TABLE IF NOT EXISTS never adds columns
@@ -451,6 +464,60 @@ try {
   console.error('Test-access token seeding failed:', e.message);
 }
 
+/* ---- funnel measurement events ----
+   The allowlist is the contract with POST /api/events (server.js):
+   only these four types are ever stored. Source resolution order:
+   utm_source (sanitized) > referrer host (sanitized) > 'direct'.
+   Sanitizers keep only short, identifier-free tokens — anything
+   with spaces, slashes, or other punctuation is dropped, never
+   stored raw. */
+const EVENT_TYPES = ['pageview', 'tool_complete', 'cta_trial', 'cta_blueprint'];
+const EVENT_TYPE_SET = new Set(EVENT_TYPES);
+function sanitizeSourceToken(v, max) {
+  if (typeof v !== 'string') return '';
+  const t = v.trim().slice(0, max);
+  return /^[A-Za-z0-9._-]+$/.test(t) ? t : '';
+}
+function sanitizeReferrerHost(v) {
+  if (typeof v !== 'string') return '';
+  const t = v.trim().toLowerCase().slice(0, 120);
+  return /^[a-z0-9.-]+$/.test(t) && t.includes('.') ? t : '';
+}
+function resolveEventSource(fields) {
+  const utm = sanitizeSourceToken(fields && fields.utm_source, 80);
+  if (utm) return utm;
+  const ref = sanitizeReferrerHost(fields && fields.referrer_host);
+  if (ref) return ref;
+  return 'direct';
+}
+function recordEvent(type, path, source) {
+  const r = db.prepare('INSERT INTO events (type, path, source) VALUES (?, ?, ?)')
+    .run(type, path, source);
+  return r.lastInsertRowid;
+}
+function funnelCounts() {
+  const zeroTypes = () => Object.fromEntries(EVENT_TYPES.map(t => [t, 0]));
+  const fillTypes = rows => {
+    const out = zeroTypes();
+    for (const r of rows) if (r.type in out) out[r.type] = r.n;
+    return out;
+  };
+  const toMap = rows => Object.fromEntries(rows.map(r => [r.k, r.n]));
+  const byType = db.prepare('SELECT type, COUNT(*) AS n FROM events GROUP BY type').all();
+  const byType30 = db.prepare(
+    `SELECT type, COUNT(*) AS n FROM events WHERE created_at >= datetime('now', '-30 days') GROUP BY type`).all();
+  const bySource = db.prepare('SELECT source AS k, COUNT(*) AS n FROM events GROUP BY source ORDER BY n DESC').all();
+  const bySource30 = db.prepare(
+    `SELECT source AS k, COUNT(*) AS n FROM events WHERE created_at >= datetime('now', '-30 days') GROUP BY source ORDER BY n DESC`).all();
+  const total = db.prepare('SELECT COUNT(*) AS n FROM events').get().n;
+  const total30 = db.prepare(
+    `SELECT COUNT(*) AS n FROM events WHERE created_at >= datetime('now', '-30 days')`).get().n;
+  return {
+    allTime: { total, byType: fillTypes(byType), bySource: toMap(bySource) },
+    last30Days: { total: total30, byType: fillTypes(byType30), bySource: toMap(bySource30) },
+  };
+}
+
 /* ---- full reset (profile + debts + payments; keeps account & subscription) ---- */
 function resetUserData(userId) {
   const tx = db.transaction(uid => {
@@ -475,5 +542,6 @@ module.exports = {
   getCoachFlags, setCoachUpgrade, setCoachActivated,
   getSetting, setSetting,
   getTestAccessToken, setTestAccessToken, isTestUser, createTestAccount,
+  EVENT_TYPES, EVENT_TYPE_SET, resolveEventSource, recordEvent, funnelCounts,
   resetUserData,
 };
