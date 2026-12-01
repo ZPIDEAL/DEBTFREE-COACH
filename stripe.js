@@ -433,7 +433,8 @@ function cleanGuestDebts(list) {
     const min = Number(d.min);
     if (!(balance > 0) || !(min > 0) || !(apr >= 0) || apr > 100) return null;
     if (balance > 1e9 || min > 1e9) return null;
-    out.push({ id: 'd' + i, name, balance, apr, min });
+    const promoUntil = (typeof d.promoUntil === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(d.promoUntil)) ? d.promoUntil : null;
+    out.push({ id: 'd' + i, name, balance, apr, min, promoUntil });
   }
   return out;
 }
