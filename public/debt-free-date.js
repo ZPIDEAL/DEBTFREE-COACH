@@ -104,6 +104,7 @@
       dcMonths = null;
       document.getElementById('date-card').style.display = 'none';
       res.style.display = 'block';
+      if (window.DFCEvent) window.DFCEvent('tool_complete');
       res.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
@@ -121,6 +122,7 @@
     document.getElementById('date-card').style.display = 'block';
     renderDateCard();
     res.style.display = 'block';
+    if (window.DFCEvent) window.DFCEvent('tool_complete');
     res.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -268,6 +270,9 @@
   var buyBtn = $('bp-buy');
   if (!buyBtn) return;
   buyBtn.addEventListener('click', function () {
+    /* Funnel measurement only — fired alongside checkout, never
+       instead of it; the beacon swallows its own failures. */
+    if (window.DFCEvent) window.DFCEvent('cta_blueprint');
     var err = $('bp-error');
     function fail(msg) {
       err.style.display = 'block';
