@@ -270,7 +270,8 @@ function addDebtRow(d) {
        <label>Balance ($)<input data-f="balance" type="number" min="0" step="1" placeholder="4200" value="${esc(d && d.balance)}"></label>
        <label>APR (%)<input data-f="apr" type="number" min="0" step="0.01" placeholder="24.99" value="${esc(d && d.apr)}"></label>
      </div>
-     <label>Minimum payment ($/mo)<input data-f="min" type="number" min="0" step="1" placeholder="120" value="${esc(d && d.min)}"></label>`;
+     <label>Minimum payment ($/mo)<input data-f="min" type="number" min="0" step="1" placeholder="120" value="${esc(d && d.min)}"></label>
+     <label>0% APR promo ends (optional)<input data-f="promoUntil" type="month" value="${esc(d && (d.promoUntil || d.promo_until || ''))}"></label>`;
   div.querySelector('.debt-del').onclick = () => div.remove();
   $('ob-debts').appendChild(div);
 }
@@ -279,8 +280,9 @@ function readDebtRows() {
   document.querySelectorAll('#ob-debts .debt-row').forEach(r => {
     const g = f => r.querySelector(`[data-f="${f}"]`).value;
     const balance = +g('balance'), apr = +g('apr'), min = +g('min');
+    const promo = g('promoUntil');
     if (balance > 0 && min > 0)
-      out.push({ id: 'd' + (id++), name: (g('name').trim() || 'Debt ' + id), balance, apr: apr || 0, min });
+      out.push({ id: 'd' + (id++), name: (g('name').trim() || 'Debt ' + id), balance, apr: apr || 0, min, promoUntil: /^\d{4}-(0[1-9]|1[0-2])$/.test(promo) ? promo : null });
   });
   return out;
 }
@@ -702,7 +704,7 @@ async function renderDash() {
   const order = P.priorityOrder(P.activeDebts(c.debts), p.strategy);
   $('payoff-order').innerHTML = order.length ? order.map((d, i) =>
     `<div class="payoff-item"><div><div class="po-name">${i + 1}. ${P.esc(d.name)}</div>` +
-    `<div class="po-sub">${P.money(d.balance)} · ${d.apr}% APR · min ${P.money(d.min)}/mo</div></div>` +
+    `<div class="po-sub">${P.money(d.balance)} · ${d.apr}% APR · min ${P.money(d.min)}/mo${(d.promoUntil || d.promo_until) ? ' · 0% APR until ' + new Date(((d.promoUntil || d.promo_until) + '-02T00:00:00')).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : ''}</div></div>` +
     `<div class="po-badge">🎯<br>${plan.payoff[d.id] ? P.monthName(plan.payoff[d.id]) : '—'}</div></div>`
   ).join('') : '<p class="muted">No active debts — you did it! 🎉</p>';
   $('debt-list').innerHTML = c.debts.map(d =>
