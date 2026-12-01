@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS debts (
   balance REAL NOT NULL,
   apr REAL NOT NULL DEFAULT 0,
   min REAL NOT NULL,
+  promo_until TEXT,
   position INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_debts_user ON debts(user_id);
@@ -153,6 +154,12 @@ for (const col of ['coach_upgrade', 'coach_activated']) {
   const has = db.prepare('PRAGMA table_info(users)').all().some(r => r.name === 'is_test');
   if (!has) db.exec('ALTER TABLE users ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0');
 }
+/* 0% APR promo support (Dec 1, 2026): promo_until holds the last
+   month of a 0% period as 'YYYY-MM' (NULL = no promo). */
+{
+  const has = db.prepare('PRAGMA table_info(debts)').all().some(r => r.name === 'promo_until');
+  if (!has) db.exec('ALTER TABLE debts ADD COLUMN promo_until TEXT');
+}
 
 /* Prune expired sessions opportunistically (cheap, runs on boot + hourly). */
 function pruneSessions() {
@@ -222,15 +229,15 @@ const getDebts = userId =>
   db.prepare('SELECT * FROM debts WHERE user_id = ? ORDER BY position, id').all(userId);
 function addDebt(userId, d) {
   const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM debts WHERE user_id = ?').get(userId).p;
-  const r = db.prepare(`INSERT INTO debts (user_id, name, balance, apr, min, position)
-                        VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(userId, d.name, d.balance, d.apr, d.min, pos);
+  const r = db.prepare(`INSERT INTO debts (user_id, name, balance, apr, min, promo_until, position)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(userId, d.name, d.balance, d.apr, d.min, d.promoUntil || null, pos);
   return db.prepare('SELECT * FROM debts WHERE id = ?').get(r.lastInsertRowid);
 }
 function updateDebt(userId, id, d) {
-  const r = db.prepare(`UPDATE debts SET name=?, balance=?, apr=?, min=?
+  const r = db.prepare(`UPDATE debts SET name=?, balance=?, apr=?, min=?, promo_until=?
                         WHERE id=? AND user_id=?`)
-    .run(d.name, d.balance, d.apr, d.min, id, userId);
+    .run(d.name, d.balance, d.apr, d.min, d.promoUntil || null, id, userId);
   return r.changes > 0 ? db.prepare('SELECT * FROM debts WHERE id=?').get(id) : null;
 }
 function deleteDebt(userId, id) {
@@ -240,11 +247,11 @@ function deleteDebt(userId, id) {
    autosave + final submit so drafts never duplicate). */
 function replaceDebts(userId, debts) {
   const del = db.prepare('DELETE FROM debts WHERE user_id=?');
-  const ins = db.prepare(`INSERT INTO debts (user_id, name, balance, apr, min, position)
-                          VALUES (?, ?, ?, ?, ?, ?)`);
+  const ins = db.prepare(`INSERT INTO debts (user_id, name, balance, apr, min, promo_until, position)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)`);
   const txn = db.transaction(list => {
     del.run(userId);
-    list.forEach((d, i) => ins.run(userId, d.name, d.balance, d.apr, d.min, i));
+    list.forEach((d, i) => ins.run(userId, d.name, d.balance, d.apr, d.min, d.promoUntil || null, i));
   });
   txn(debts || []);
   return getDebts(userId);
