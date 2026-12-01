@@ -353,6 +353,33 @@ app.get('/api/billing/status', auth.requireUser, (req, res) => {
   res.json({ subscription: auth.subscriptionInfo(req.user.user_id), configured: billing.configured() });
 });
 
+/* ============================================================
+   FUNNEL MEASUREMENT — first-party, privacy-minimal event intake.
+   POST /api/events accepts the four allowlisted event types from
+   public/beacon.js (no login; the global apiLimiter above already
+   rate-limits it). Bodies arrive either as JSON (fetch) or as
+   text/plain JSON (navigator.sendBeacon with a Blob). Only type,
+   path, and a coarse source are stored — see db.js recordEvent.
+   Bad input is a 400 and stores nothing.
+   ============================================================ */
+app.post('/api/events', express.text({ type: 'text/plain', limit: '4kb' }), (req, res) => {
+  let body = req.body;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch (_) { return res.status(400).json({ error: 'Invalid event.' }); }
+  }
+  if (!body || typeof body !== 'object') return res.status(400).json({ error: 'Invalid event.' });
+  if (!store.EVENT_TYPE_SET.has(body.type)) return res.status(400).json({ error: 'Unknown event type.' });
+  if (typeof body.path !== 'string') return res.status(400).json({ error: 'Invalid path.' });
+  // Store the path only — never a query string or fragment.
+  const cleanPath = body.path.split(/[?#]/)[0];
+  if (!cleanPath.startsWith('/') || cleanPath.length > 200) {
+    return res.status(400).json({ error: 'Invalid path.' });
+  }
+  const source = store.resolveEventSource(body);
+  store.recordEvent(body.type, cleanPath, source);
+  res.json({ ok: true });
+});
+
 /* ---------- health ---------- */
 app.get('/api/health', (_req, res) => res.json({ ok: true, billing: billing.configured() }));
 
@@ -393,6 +420,26 @@ app.get('/api/admin/backup', (req, res) => {
     console.error('Backup failed:', e.message);
     if (!res.headersSent) res.status(500).json({ error: 'Backup failed.' });
   }
+});
+
+/* ============================================================
+   ADMIN FUNNEL — event counts by type and source (all-time and
+   last 30 days). Same BACKUP_TOKEN protection as the backup
+   endpoint above (Bearer header or ?token=, constant-time).
+   ============================================================ */
+app.get('/api/admin/funnel', (req, res) => {
+  const token = process.env.BACKUP_TOKEN;
+  if (!token) return res.status(503).json({ error: 'Not configured.' });
+  const header = String(req.headers.authorization || '');
+  const given = header.toLowerCase().startsWith('bearer ')
+    ? header.slice(7)
+    : String(req.query.token || '');
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(403).json({ error: 'Forbidden.' });
+  }
+  res.json({ funnel: store.funnelCounts() });
 });
 
 /* ============================================================
