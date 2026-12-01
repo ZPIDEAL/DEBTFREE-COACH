@@ -68,7 +68,7 @@ function simulateSchedule(debts, extra, strategy, maxMonths) {
   const rows = [];
   while (ds.some(d => d.balance > 0.005) && month < MAX) {
     month++;
-    ds.forEach(d => { if (d.balance > 0.005) { const i = d.balance * d.apr / 100 / 12; d.balance += i; interest += i; } });
+    ds.forEach(d => { if (d.balance > 0.005) { const i = d.balance * P.effectiveApr(d, month) / 100 / 12; d.balance += i; interest += i; } });
     const payments = {};
     ds.forEach(d => {
       if (d.balance > 0.005) {
@@ -128,6 +128,7 @@ function findViableExtra(active, extra, strategy) {
 function buildBlueprintDataFromParts(input) {
   const debts = (input.debts || []).map((d, i) => ({
     id: String(d.id != null ? d.id : i), name: d.name, balance: d.balance, apr: d.apr, min: d.min,
+    promoUntil: (typeof (d.promoUntil || d.promo_until) === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(d.promoUntil || d.promo_until)) ? (d.promoUntil || d.promo_until) : null,
   }));
   if (!debts.length) return null;
   const active = P.activeDebts(debts);
@@ -217,7 +218,7 @@ function buildBlueprintData(userId) {
   const profile = store.getProfile(userId);
   if (!profile) return null;
   const debts = store.getDebts(userId).map(d => ({
-    id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min,
+    id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min, promoUntil: d.promo_until || null,
   }));
   return buildBlueprintDataFromParts({
     name: profile.name, debts, extra: profile.extra, strategy: profile.strategy,
@@ -549,6 +550,12 @@ function generateBlueprintPDF(data) {
     // 2. Starting point
     sectionTitle(doc, '2. Where you stand today');
     debtsTable(doc, data.debts);
+    data.debts.filter(d => d.promoUntil).forEach(d => {
+      const [py, pm] = d.promoUntil.split('-').map(Number);
+      const label = new Date(py, pm - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      body(doc, `${d.name}: 0% APR through ${label} — the regular ${Number(d.apr).toFixed(2)}% APR applies after that.`);
+    });
+    body(doc, 'This plan assumes you do not make any new charges on these accounts and that every payment is made on time.');
 
     // 3. Payoff order
     sectionTitle(doc, `3. Your payoff order (${data.strategy})`);
