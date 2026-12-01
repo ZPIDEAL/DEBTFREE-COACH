@@ -36,6 +36,7 @@
       '<div><label>Balance ($)</label><input class="d-bal" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" value="' + (prefill ? prefill.balance : '') + '"></div>' +
       '<div><label>APR (%)</label><input class="d-apr" type="number" inputmode="decimal" min="0" max="100" step="0.01" placeholder="0" value="' + (prefill ? prefill.apr : '') + '"></div>' +
       '<div><label>Minimum payment ($/mo)</label><input class="d-min" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" value="' + (prefill ? prefill.min : '') + '"></div>' +
+      '<div><label>0% APR promo ends (optional)</label><input class="d-promo" type="month" value="' + (prefill && prefill.promoUntil ? prefill.promoUntil : '') + '"></div>' +
       '<div><button type="button" class="rm-btn">Remove</button></div>';
     div.querySelector('.rm-btn').addEventListener('click', function () { div.remove(); rowCount--; });
     rowsEl.appendChild(div);
@@ -76,7 +77,9 @@
       var apr = parseFloat(row.querySelector('.d-apr').value);
       var min = parseFloat(row.querySelector('.d-min').value);
       if (isNaN(bal) || isNaN(apr) || isNaN(min)) return;
-      debts.push({ id: 'd' + (i++), name: row.querySelector('.d-name').value || 'Debt ' + i, balance: bal, apr: apr, min: min });
+      var promoEl = row.querySelector('.d-promo');
+      var promo = promoEl ? promoEl.value : '';
+      debts.push({ id: 'd' + (i++), name: row.querySelector('.d-name').value || 'Debt ' + i, balance: bal, apr: apr, min: min, promoUntil: /^\d{4}-(0[1-9]|1[0-2])$/.test(promo) ? promo : null });
     });
     return debts;
   }
