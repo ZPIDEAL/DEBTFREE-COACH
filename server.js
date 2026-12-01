@@ -72,7 +72,7 @@ function requireOnboarded(req, res, next) {
 }
 function planFor(userId, extraOverride, strategyOverride) {
   const profile = store.getProfile(userId);
-  const debts = store.getDebts(userId).map(d => ({ id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min }));
+  const debts = store.getDebts(userId).map(d => ({ id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min, promoUntil: d.promo_until || null }));
   const extra = extraOverride !== undefined ? extraOverride : profile.extra;
   const strategy = strategyOverride || profile.strategy;
   const sim = P.simulatePayoff(P.activeDebts(debts), extra, strategy);
@@ -193,7 +193,8 @@ function validDebtBody(b) {
   const apr = auth.num(b.apr, { min: 0, max: 100 });
   const min = auth.num(b.min, { min: 0.01, max: 1e9 });
   if (!(balance > 0) || !(min > 0)) return { error: 'Each debt needs a balance and a minimum payment above $0.' };
-  return { name, balance, apr, min };
+  const promoUntil = (typeof b.promoUntil === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(b.promoUntil)) ? b.promoUntil : null;
+  return { name, balance, apr, min, promoUntil };
 }
 
 app.get('/api/debts', auth.requireUser, auth.requireSubscription, (req, res) => {
@@ -279,7 +280,7 @@ app.post('/api/chat', auth.requireUser, auth.requireSubscription, requireOnboard
   const message = auth.str(req.body.message, 2000);
   if (!message) return res.status(400).json({ error: 'Type a message first.' });
   const debts = store.getDebts(req.user.user_id).map(d => ({
-    id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min,
+    id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min, promoUntil: d.promo_until || null,
   }));
   /* Logged payments power the companion's progress picture. */
   const payments = store.getPayments(req.user.user_id);
@@ -314,7 +315,7 @@ app.post('/api/coach/activate', auth.requireUser, auth.requireSubscription, requ
   }
   store.setCoachActivated(req.user.user_id);
   const debts = store.getDebts(req.user.user_id).map(d => ({
-    id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min,
+    id: String(d.id), name: d.name, balance: d.balance, apr: d.apr, min: d.min, promoUntil: d.promo_until || null,
   }));
   const payments = store.getPayments(req.user.user_id);
   const brief = companionBrief({ profile: req.profile, debts, payments });
