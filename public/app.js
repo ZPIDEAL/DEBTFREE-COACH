@@ -448,6 +448,8 @@ async function refreshAll() {
 function initApp() {
   if (appInit) return;
   appInit = true;
+  const fabCoach = $('fab-coach');
+  if (fabCoach) fabCoach.onclick = () => $('tabbtn-coach').click();
   document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => {
     document.querySelectorAll('.nav-btn').forEach(x => {
       x.classList.remove('active');
@@ -457,6 +459,7 @@ function initApp() {
     b.classList.add('active');
     b.setAttribute('aria-selected', 'true');
     $(b.dataset.tab).classList.add('active');
+    if (fabCoach) fabCoach.classList.toggle('hidden', b.dataset.tab === 'tab-coach');
     if (b.dataset.tab === 'tab-coach') bootChat();
     window.scrollTo(0, 0);
   });
