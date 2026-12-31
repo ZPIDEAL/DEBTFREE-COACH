@@ -6,6 +6,22 @@
 <title>No-Refund Policy — DebtFree Coach</title>
 <meta name="description" content="No-Refund Policy for DebtFree Coach. Draft — pending attorney review.">
 <link rel="stylesheet" href="/styles.css">
+<!-- Meta Pixel (consent-gated): ZP IDEAL GROUP Event Data (dataset 1681337335791472).
+     Same block as index.html: fbevents.js loads ONLY if the visitor previously accepted
+     cookies in the banner on the main site (localStorage dfc-consent). No consent = no Pixel. -->
+<script>
+window._dfcPixelId = '1681337335791472';
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];}(window,document,'script');
+function dfcEnableTracking(){try{
+if(window._dfcPixelOn||!window.fbq)return;window._dfcPixelOn=true;
+var t=document.createElement('script');t.async=true;
+t.src='https://connect.facebook.net/en_US/fbevents.js';
+t.onload=function(){try{fbq('init',window._dfcPixelId);fbq('track','PageView');}catch(e){}};
+document.head.appendChild(t);}catch(e){}}
+try{if(localStorage.getItem('dfc-consent')==='accepted')dfcEnableTracking();}catch(e){}
+</script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to main content</a>
